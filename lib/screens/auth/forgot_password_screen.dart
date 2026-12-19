@@ -377,7 +377,6 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                     AppSpacing.hMedium,
                     TextField(
                       controller: _responseCodeController,
-                      onSubmitted: (_) => _useRecoveryCode ? _verifyRecoveryCode() : _verifyCode(),
                       decoration: InputDecoration(
                         labelText: _useRecoveryCode ? l10n.authRecoveryCodeLabel : l10n.authResponseCodeLabel,
                         hintText: _useRecoveryCode ? 'XXXX-XXXX-XXXX-XXXX' : null,

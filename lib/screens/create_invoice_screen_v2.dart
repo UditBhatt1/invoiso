@@ -31,6 +31,7 @@ import 'package:invoiso/models/custom_field_def.dart';
 import 'package:invoiso/models/custom_field_value.dart';
 import 'package:invoiso/models/customer_field_settings.dart';
 import 'package:invoiso/widgets/customer_extra_fields.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:invoiso/widgets/gst_state_dropdown.dart';
 import 'package:invoiso/services/invoice_pdf_services.dart';
 import 'package:invoiso/services/pdf_service.dart';
@@ -196,7 +197,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   String? _companyStateCode; // company GSTIN digits 1–2
   bool isEditing = false;
   bool isLoading = false;
-  bool _finalizing = false;
+  bool _documentSavePending = false;
   // V2: inline product search dropdown (replaces click-to-open popup;
   // the popup dialog is now reserved for the Ctrl+F shortcut only).
   bool _showProductDropdownV2 = false;
@@ -647,6 +648,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   }
 
   Future<bool> _confirmLeaveIfDirty() async {
+    if (_documentSavePending) return false;
     if (!_hasUnsavedChanges || isLoading) return true;
 
     final action = await showDialog<String>(
@@ -1229,7 +1231,6 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                       FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                       AppFormatters.amountInputCap,
                     ],
-                    onSubmitted: (_) => addInvoiceProductImpl(),
                   ),
                   const SizedBox(height: 16),
                 ],
@@ -1287,7 +1288,6 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                     FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                     AppFormatters.amountInputCap,
                   ],
-                  onSubmitted: (_) => addInvoiceProductImpl(),
                 ),
                 if (_columnsConfig.extraCost) ...[
                   const SizedBox(height: 16),
@@ -1392,7 +1392,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.warning_amber_rounded, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceProductAlreadyAddedMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceProductAlreadyAddedMessage)),
             ],
           ),
           backgroundColor: Colors.orange,
@@ -1486,7 +1486,19 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     }
   }
 
-  Future<bool> _createInvoice() async {
+  Future<bool> _saveDocumentOnce(Future<bool> Function() save) async {
+    if (_documentSavePending || isLoading) return false;
+    _documentSavePending = true;
+    try {
+      return await save();
+    } finally {
+      _documentSavePending = false;
+    }
+  }
+
+  Future<bool> _createInvoice() => _saveDocumentOnce(_createInvoiceImpl);
+
+  Future<bool> _createInvoiceImpl() async {
     await _ensureDraftLinkLoaded();
     if (!mounted) return false;
     if (nameController.text.isEmpty) {
@@ -1496,7 +1508,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.error_outline, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredMessage)),
             ],
           ),
           backgroundColor: Colors.red,
@@ -1541,7 +1553,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.error_outline, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceAtLeastOneItemRequiredMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceAtLeastOneItemRequiredMessage)),
             ],
           ),
           backgroundColor: Colors.red,
@@ -1686,48 +1698,52 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
 
       final l10n = AppLocalizations.of(context)!;
       final convertedFromId = widget.convertFromQuotationId;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle, color: Colors.white),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(convertedFromId != null
-                    ? l10n.createInvoiceConvertedSuccessMessage(
-                        invoice.invoiceNumber ?? invoice.id)
-                    : l10n.createInvoiceCreatedSuccessMessage(
-                        _invoiceTypeLabel(invoiceType))),
-              ),
-            ],
-          ),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-          showCloseIcon: true,
-          duration: convertedFromId != null
-              ? const Duration(seconds: 8)
-              : const Duration(seconds: 4),
-          action: convertedFromId == null
-              ? voucherAction
-              : SnackBarAction(
-                  label: l10n.createInvoiceTrashQuotationAction,
-                  textColor: Colors.white,
-                  onPressed: () async {
-                    await ref
-                        .read(invoiceRepositoryProvider)
-                        .softDeleteInvoice(convertedFromId);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(l10n.createInvoiceQuotationTrashedMessage),
-                      behavior: SnackBarBehavior.floating,
-                      showCloseIcon: true,
-                    ));
-                  },
+      // The success screen already confirms creation. Keep the notice
+      // when it gives the user a conversion or refund action.
+      if (convertedFromId != null || voucherAction != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle, color: Colors.white),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(convertedFromId != null
+                      ? l10n.createInvoiceConvertedSuccessMessage(
+                          invoice.invoiceNumber ?? invoice.id)
+                      : l10n.createInvoiceCreatedSuccessMessage(
+                          _invoiceTypeLabel(invoiceType))),
                 ),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-        ),
-      );
+              ],
+            ),
+            backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
+            showCloseIcon: true,
+            duration: convertedFromId != null
+                ? const Duration(seconds: 8)
+                : const Duration(seconds: 4),
+            action: convertedFromId == null
+                ? voucherAction
+                : SnackBarAction(
+                    label: l10n.createInvoiceTrashQuotationAction,
+                    textColor: Colors.white,
+                    onPressed: () async {
+                      await ref
+                          .read(invoiceRepositoryProvider)
+                          .softDeleteInvoice(convertedFromId);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(l10n.createInvoiceQuotationTrashedMessage),
+                        behavior: SnackBarBehavior.floating,
+                        showCloseIcon: true,
+                      ));
+                    },
+                  ),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+          ),
+        );
+      }
       if (payError != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1818,20 +1834,13 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     return (payError: payError, creditToApply: creditToApply);
   }
 
-  /// Draft → final. Notes finalize through the create path (settle +
-  /// restock), invoices through _updateInvoice. One run at a time (a
-  /// double-click would start two), and a back-dated draft first asks
-  /// whether to take today's date.
-  Future<void> _finalizeDraft() async {
-    if (_finalizing) return;
-    _finalizing = true;
-    try {
-      if (!await _confirmFinalizeDate()) return;
-      _isReturnDoc ? await _createInvoice() : await _updateInvoice(finalize: true);
-    } finally {
-      _finalizing = false;
-    }
-  }
+  /// Finalize a draft after confirming its date and checking stock.
+  Future<bool> _finalizeDraft() => _saveDocumentOnce(() async {
+        if (!await _confirmFinalizeDate()) return false;
+        return _isReturnDoc
+            ? _createInvoiceImpl()
+            : _updateInvoiceImpl(finalize: true);
+      });
 
   // Numbers follow date order, so a draft dated before today offers today's
   // date (due date moves with it). False when the dialog is dismissed.
@@ -1882,9 +1891,11 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
 
   /// Draft is a scratchpad: customer name still required, items are not, and
   /// it never touches the numbered sequence (invoiceNumber stays null until
-  /// _updateInvoice(finalize: true) assigns one). Handles both the first
+  /// finalizing assigns one). Handles both the first
   /// save (insert) and re-saving an already-existing draft (update).
-  Future<bool> _saveDraft() async {
+  Future<bool> _saveDraft() => _saveDocumentOnce(_saveDraftImpl);
+
+  Future<bool> _saveDraftImpl() async {
     await _ensureDraftLinkLoaded();
     if (!mounted) return false;
     if (nameController.text.isEmpty) {
@@ -1894,7 +1905,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.error_outline, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredMessage)),
             ],
           ),
           backgroundColor: Colors.red,
@@ -1995,7 +2006,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.check_circle, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceDraftSavedMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceDraftSavedMessage)),
             ],
           ),
           backgroundColor: Colors.green,
@@ -2050,17 +2061,23 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
           // The extra description field can push this past the viewport on
           // short windows; the add-item dialog already scrolls its content.
           scrollable: true,
+          insetPadding: MediaQuery.sizeOf(context).width < 600
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12)
+              : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
               const Icon(Icons.edit, color: Colors.blue),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceEditItemTitle, style: const TextStyle(fontSize: AppFontSize.xlarge)),
+              Flexible(
+                child: Text(AppLocalizations.of(context)!.createInvoiceEditItemTitle,
+                    style: const TextStyle(fontSize: AppFontSize.xlarge)),
+              ),
             ],
           ),
           content: SizedBox(
-            width: MediaQuery.of(context).size.width * 0.3,
+            width: (MediaQuery.sizeOf(context).width - 72).clamp(200.0, 520.0),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2526,7 +2543,6 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                   onChanged: (_) {
                     if (nameError != null) setDialogState(() => nameError = null);
                   },
-                  onSubmitted: (_) => submitAdHocItem(),
                 ),
                 if (_columnsConfig.aliasName) ...[
                   const SizedBox(height: 16),
@@ -2587,7 +2603,6 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                   onChanged: (_) {
                     if (priceError != null) setDialogState(() => priceError = null);
                   },
-                  onSubmitted: (_) => submitAdHocItem(),
                 ),
                 if (_showQuantity) ...[
                   const SizedBox(height: 16),
@@ -3000,7 +3015,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.warning_amber_rounded, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredBeforeSavingMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredBeforeSavingMessage)),
             ],
           ),
           backgroundColor: Colors.orange,
@@ -3632,12 +3647,14 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                   Icon(Icons.add_box_outlined,
                       size: 18, color: Colors.teal[700]),
                   const SizedBox(width: 8),
-                  Text(
-                    'Charges & Adjustments',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.teal[800],
+                  Expanded(
+                    child: Text(
+                      'Charges & Adjustments',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.teal[800],
+                      ),
                     ),
                   ),
                   if (_additionalCostControllers.isNotEmpty) ...[
@@ -3658,7 +3675,6 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                       ),
                     ),
                   ],
-                  const Spacer(),
                   Icon(
                     _showAdditionalCosts
                         ? Icons.expand_less
@@ -3930,19 +3946,25 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Column(
+        Expanded(
+            child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(AppLocalizations.of(context)!.fieldDiscountPerUnitLabel,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
             Text(
               value
-                  ? AppLocalizations.of(context)!.createInvoiceDiscountPerUnitFormulaOn
-                  : AppLocalizations.of(context)!.createInvoiceDiscountPerUnitFormulaOff,
-              style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ? AppLocalizations.of(context)!
+                      .createInvoiceDiscountPerUnitFormulaOn
+                  : AppLocalizations.of(context)!
+                      .createInvoiceDiscountPerUnitFormulaOff,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ],
-        ),
+        )),
         Switch(value: value, onChanged: onChanged),
       ],
     );
@@ -3988,25 +4010,23 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   }
 
   Widget _buildItemDetail(String label, String value, {Color? color}) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          '$label: ',
-          style: TextStyle(
-            fontSize: 13,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(
+          fontSize: 13,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: color,
+        children: [
+          TextSpan(text: '$label: '),
+          TextSpan(
+            text: value,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: color ?? Theme.of(context).colorScheme.onSurface,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -4014,14 +4034,17 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
+        Expanded(
+            child: Text(
           '$label:',
           style: TextStyle(
             fontSize: isTotal ? 18 : 14,
             fontWeight: isTotal ? FontWeight.bold : FontWeight.normal,
-            color: isTotal ? Colors.green : Theme.of(context).colorScheme.onSurface,
+            color: isTotal
+                ? Colors.green
+                : Theme.of(context).colorScheme.onSurface,
           ),
-        ),
+        )),
         const SizedBox(width: 8),
         Flexible(
           child: Text(
@@ -4031,7 +4054,9 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             style: TextStyle(
               fontSize: isTotal ? 20 : 14,
               fontWeight: FontWeight.bold,
-              color: isTotal ? Colors.green : Theme.of(context).colorScheme.onSurface,
+              color: isTotal
+                  ? Colors.green
+                  : Theme.of(context).colorScheme.onSurface,
             ),
           ),
         ),
@@ -4266,7 +4291,9 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   /// and flips isDraft off. Otherwise this just re-saves whatever
   /// invoiceNumber/isDraft _invoice already had (plain edit, or "update
   /// draft" which must stay unnumbered).
-  Future<bool> _updateInvoice({bool finalize = false}) async {
+  Future<bool> _updateInvoice() => _saveDocumentOnce(_updateInvoiceImpl);
+
+  Future<bool> _updateInvoiceImpl({bool finalize = false}) async {
     if (_invoice == null) return false;
 
     if (nameController.text.isEmpty) {
@@ -4276,7 +4303,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.error_outline, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceCustomerNameRequiredMessage)),
             ],
           ),
           backgroundColor: Colors.red,
@@ -4302,7 +4329,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.error_outline, color: Colors.white),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceAtLeastOneItemRequiredMessage),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceAtLeastOneItemRequiredMessage)),
             ],
           ),
           backgroundColor: Colors.red,
@@ -4422,10 +4449,10 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.check_circle, color: Colors.white),
               const SizedBox(width: 12),
-              Text(finalize
+              Expanded(child: Text(finalize
                   ? AppLocalizations.of(context)!.createInvoiceFinalizedMessage(
                       _invoiceTypeLabel(invoiceType), updatedInvoice.invoiceNumber ?? '')
-                  : AppLocalizations.of(context)!.createInvoiceUpdatedSuccessMessage(_invoiceTypeLabel(invoiceType))),
+                  : AppLocalizations.of(context)!.createInvoiceUpdatedSuccessMessage(_invoiceTypeLabel(invoiceType)))),
             ],
           ),
           backgroundColor: Colors.green,
@@ -4465,268 +4492,260 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     required VoidCallback onPressed,
     String? tooltip,
   }) {
-    return Column(
-      children: [
-        Container(
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: color.withValues(alpha: 0.3), width: 2),
-          ),
-          child: IconButton(
-            icon: Icon(icon),
-            color: color,
-            iconSize: 32,
-            onPressed: onPressed,
-            tooltip: tooltip ?? label,
-            padding: const EdgeInsets.all(16),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: color,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
+    final scheme = Theme.of(context).colorScheme;
+    final button = OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: scheme.onSurface,
+        backgroundColor: color.withValues(alpha: 0.06),
+        side: BorderSide(color: color.withValues(alpha: 0.25)),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color, size: 22),
+          const SizedBox(height: 6),
+          Text(label, textAlign: TextAlign.center),
+        ],
+      ),
     );
+    return tooltip == null ? button : Tooltip(message: tooltip, child: button);
   }
 
   Widget buildInvoiceSuccessScreen() {
-    return Center(
-      child: Card(
-        elevation: 8,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        margin: const EdgeInsets.all(32),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: Theme.of(context).brightness == Brightness.dark
-                  ? [
-                      Theme.of(context).colorScheme.surfaceContainerHighest,
-                      Theme.of(context).colorScheme.surface,
-                    ]
-                  : [
-                      Colors.green.shade50,
-                      Colors.white,
-                    ],
-            ),
+    final invoice = _invoice!;
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final typeLabel = _invoiceTypeLabel(invoice.type);
+    final successColor = theme.brightness == Brightness.dark
+        ? Colors.green.shade300
+        : Colors.green.shade700;
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final compact = viewport.maxWidth < 600;
+        final padding = compact ? 12.0 : 24.0;
+        final actions = [
+          _buildSuccessActionButton(
+            icon: Icons.visibility_outlined,
+            label: l10n.createInvoiceViewDetailsLabel,
+            color: successColor,
+            onPressed: () =>
+                InvoicePdfServices.showInvoiceDetails(context, invoice),
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(40),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: Colors.green.shade100,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.check_circle,
-                      color: Colors.green.shade700, size: 80),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  AppLocalizations.of(context)!.createInvoiceCreatedHeadline(_invoiceTypeLabel(invoiceType)),
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.shade50,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    AppLocalizations.of(context)!.createInvoiceIdLabel(_invoiceTypeLabel(invoiceType), '${_invoice?.invoiceNumber}'),
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.blue.shade700,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 32),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _buildSuccessActionButton(
-                      icon: Icons.visibility,
-                      label: AppLocalizations.of(context)!.createInvoiceViewDetailsLabel,
-                      color: Colors.green,
-                      onPressed: () => InvoicePdfServices.showInvoiceDetails(
-                          context, _invoice!),
-                    ),
-                    const SizedBox(width: 16),
-                    _buildSuccessActionButton(
-                      icon: Icons.picture_as_pdf,
-                      label: AppLocalizations.of(context)!.createInvoicePreviewPdfLabel,
-                      tooltip: AppLocalizations.of(context)!.createInvoicePreviewPdfTooltip,
-                      color: Colors.purple,
-                      onPressed: () =>
-                          InvoicePdfServices.previewPDF(context, _invoice!),
-                    ),
-                    const SizedBox(width: 16),
-                    _buildSuccessActionButton(
-                      icon: Icons.download_outlined,
-                      label: AppLocalizations.of(context)!.actionDownloadPdf,
-                      color: Colors.deepPurple,
-                      onPressed: () =>
-                          PDFService.downloadPDF(context, _invoice!),
-                    ),
-                    const SizedBox(width: 16),
-                    _buildSuccessActionButton(
-                      icon: Icons.print,
-                      label: AppLocalizations.of(context)!.createInvoicePrintPdfLabel,
-                      tooltip: AppLocalizations.of(context)!.createInvoicePrintPdfTooltip,
-                      color: Colors.blue,
-                      onPressed: () =>
-                          InvoicePdfServices.generatePDF(context, _invoice!),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // Offer to save customer only if they weren't already in the list
-                if (selectedCustomer == null &&
-                    nameController.text.trim().isNotEmpty)
-                  Container(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.amber.shade50,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.amber.shade300),
-                    ),
-                    child: Row(
+          _buildSuccessActionButton(
+            icon: Icons.picture_as_pdf_outlined,
+            label: l10n.createInvoicePreviewPdfLabel,
+            tooltip: compact ? null : l10n.createInvoicePreviewPdfTooltip,
+            color: Colors.purple,
+            onPressed: () => InvoicePdfServices.previewPDF(context, invoice),
+          ),
+          _buildSuccessActionButton(
+            icon: Icons.download_outlined,
+            label: l10n.actionDownloadPdf,
+            color: Colors.deepPurple,
+            onPressed: () => PDFService.downloadPDF(context, invoice),
+          ),
+          _buildSuccessActionButton(
+            icon: Icons.print_outlined,
+            label: l10n.createInvoicePrintPdfLabel,
+            tooltip: compact ? null : l10n.createInvoicePrintPdfTooltip,
+            color: Colors.blue,
+            onPressed: () => InvoicePdfServices.generatePDF(context, invoice),
+          ),
+        ];
+        return SingleChildScrollView(
+          key: const ValueKey('document-success-scroll'),
+          padding: EdgeInsets.all(padding),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: math.max(0.0, viewport.maxHeight - padding * 2),
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  color: scheme.surface,
+                  elevation: 1,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20)),
+                  child: Padding(
+                    padding: EdgeInsets.all(compact ? 16 : 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.person_add_alt_1_outlined,
-                            color: Colors.amber.shade800, size: 22),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Save "${nameController.text.trim()}" to your customer list for future use?',
-                            style: TextStyle(
-                                fontSize: 13, color: Colors.amber.shade900),
+                        Center(
+                          child: CircleAvatar(
+                            radius: compact ? 30 : 38,
+                            backgroundColor:
+                                successColor.withValues(alpha: 0.12),
+                            child: Icon(Icons.check_rounded,
+                                color: successColor, size: compact ? 34 : 42),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.amber.shade900,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                          ),
-                          onPressed: () async {
-                            final phone = phoneController.text.trim();
-                            final existing = phone.isNotEmpty
-                                ? await ref.read(customerRepositoryProvider).findByPhone(phone)
-                                : null;
-                            final newCustomer = existing ??
-                                _customerExtraFields.applyTo(Customer(
-                                  id: const Uuid().v4(),
-                                  name: nameController.text.trim(),
-                                  email: emailController.text.trim(),
-                                  phone: phone,
-                                  address: addressController.text.trim(),
-                                  gstin: gstinController.text.trim(),
-                                  businessName:
-                                      businessNameController.text.trim(),
-                                  stateCode: GstUtils.stateCodeFromGstin(
-                                          gstinController.text) ??
-                                      '',
-                                ), _customerFieldSettings);
-                            if (existing == null) {
-                              await ref.read(customerRepositoryProvider).insertCustomer(newCustomer);
-                            }
-                            if (mounted) {
-                              setState(() {
-                                selectedCustomer = newCustomer;
-                                _upsertLocalCustomer(newCustomer);
-                              });
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                      AppLocalizations.of(context)!.createInvoiceCustomerSavedMessage(newCustomer.name)),
-                                  behavior: SnackBarBehavior.floating,
-                                  showCloseIcon: true,
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.createInvoiceCreatedHeadline(typeLabel),
+                          style: theme.textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          l10n.createInvoiceIdLabel(
+                              typeLabel, invoice.invoiceNumber ?? invoice.id),
+                          style: theme.textTheme.bodyMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 20),
+                        LayoutBuilder(builder: (context, constraints) {
+                          final columns = constraints.maxWidth < 260
+                              ? 1
+                              : constraints.maxWidth < 530
+                                  ? 2
+                                  : 4;
+                          return Column(
+                            spacing: 8,
+                            children: [
+                              for (var i = 0; i < actions.length; i += columns)
+                                IntrinsicHeight(
+                                  child: Row(
+                                    spacing: 8,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      for (final action
+                                          in actions.skip(i).take(columns))
+                                        Expanded(child: action),
+                                    ],
+                                  ),
                                 ),
-                              );
-                            }
-                          },
-                          child: Text(AppLocalizations.of(context)!.actionSave,
-                              style: const TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 8),
-                          ),
-                          onPressed: () {
-                            if(!mounted) return;
-                            setState(() =>
-                            selectedCustomer = Customer(
-                              id: '',
-                              name: nameController.text.trim(),
-                              email: '',
-                              phone: '',
-                              address: '',
-                              gstin: '',
-                              businessName: '',
-                            ));
-                          },
-                          child: Text(AppLocalizations.of(context)!.actionDismiss),
+                            ],
+                          );
+                        }),
+                        if (selectedCustomer == null &&
+                            invoice.customer.name.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          _buildSuccessCustomerPrompt(invoice),
+                        ],
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _isSavingCustomer
+                              ? null
+                              : () => resetValues('Invoice'),
+                          icon: const Icon(Icons.add, size: 20),
+                          label: Text(compact
+                              ? l10n.invoiceMgmtNewDocumentButton(
+                                  l10n.labelInvoice)
+                              : l10n.createInvoiceCreateNewInvoiceButton),
                         ),
                       ],
                     ),
                   ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    minimumSize:
-                        Size(MediaQuery.of(context).size.width * 0.2, 56),
-                    backgroundColor: Theme.of(context).primaryColor,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(AppBorderRadius.xsmall)),
-                    elevation: 2,
-                  ),
-                  onPressed: () => resetValues("Invoice"),
-                  icon: const Icon(Icons.add_circle_outline),
-                  label: Text(
-                    AppLocalizations.of(context)!.createInvoiceCreateNewInvoiceButton,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSuccessCustomerPrompt(Invoice invoice) {
+    final l10n = AppLocalizations.of(context)!;
+    final scheme = Theme.of(context).colorScheme;
+    final name = invoice.customer.name;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.person_add_alt_1_outlined,
+                  color: scheme.onSecondaryContainer, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Save "$name" to your customer list for future use?',
+                  style: TextStyle(color: scheme.onSecondaryContainer),
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Wrap(
+              spacing: 4,
+              children: [
+                TextButton(
+                  onPressed: _isSavingCustomer
+                      ? null
+                      : () =>
+                          setState(() => selectedCustomer = invoice.customer),
+                  child: Text(l10n.actionDismiss),
+                ),
+                TextButton(
+                  onPressed: _isSavingCustomer
+                      ? null
+                      : () => _saveSuccessCustomer(invoice.customer),
+                  child: Text(l10n.actionSave),
                 ),
               ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 
+  Future<void> _saveSuccessCustomer(Customer snapshot) async {
+    if (_isSavingCustomer) return;
+    setState(() => _isSavingCustomer = true);
+    try {
+      final repo = ref.read(customerRepositoryProvider);
+      final existing = snapshot.phone.isEmpty
+          ? null
+          : await repo.findByPhone(snapshot.phone);
+      final customer = existing ??
+          (Customer.fromMap({...snapshot.toMap(), 'id': const Uuid().v4()}));
+      if (existing == null) await repo.insertCustomer(customer);
+      if (!mounted) return;
+      setState(() {
+        selectedCustomer = customer;
+        _upsertLocalCustomer(customer);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppLocalizations.of(context)!
+            .createInvoiceCustomerSavedMessage(customer.name)),
+        behavior: SnackBarBehavior.floating,
+        showCloseIcon: true,
+      ));
+    } catch (error) {
+      if (mounted) AppError.show(context, error.toString());
+    } finally {
+      if (mounted) setState(() => _isSavingCustomer = false);
+    }
+  }
+
   Widget _withUnsavedChangesPopScope(Widget child) {
+    final route = ModalRoute.of(context);
+    // The dashboard owns tab navigation and uses the same form guard.
+    if (widget.guard != null || route == null || route.isFirst) return child;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        if (await _confirmLeaveIfDirty() && mounted) {
+        if (didPop || !route.isCurrent) return;
+        if (await _confirmLeaveIfDirty() && mounted && route.isCurrent) {
           Navigator.of(context).pop(result);
         }
       },
@@ -4789,8 +4808,8 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-          if (showingSuccessScreen) return;
-          if (invoiceItems.isNotEmpty && !isLoading) {
+          if (showingSuccessScreen || _documentSavePending || isLoading) return;
+          if (invoiceItems.isNotEmpty) {
             if (_invoice == null) {
               _createInvoice();
             } else if (_invoice!.isDraft) {
@@ -4979,6 +4998,8 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                                   ? _buildDesktopLayoutV2(tax, subtotal, total,
                                       grossSubtotal, totalDiscount, invoiceDiscountAmount)
                                   : SingleChildScrollView(
+                                      keyboardDismissBehavior:
+                                          ScrollViewKeyboardDismissBehavior.onDrag,
                                       child: _buildStackedLayoutV2(tax, subtotal, total,
                                           grossSubtotal, totalDiscount, invoiceDiscountAmount),
                                     ),
@@ -5393,6 +5414,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.createInvoiceStockShortTitle),
         content: Text('${l10n.createInvoiceStockShortMessage}\n'
             '${shortLines.map((l) => '• $l').join('\n')}\n\n'
@@ -5477,6 +5499,33 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   // Null (stacked layout): natural height, the whole page scrolls.
   Widget _customerDetailsFormV2({double? height}) {
     final scroll = height != null && _customerDetailsExpanded;
+    final compact = height == null && MediaQuery.sizeOf(context).width < 600;
+    final l10n = AppLocalizations.of(context)!;
+    Widget field(TextEditingController controller, String label,
+            {TextInputType? keyboardType, Widget? suffix}) =>
+        TextField(
+          controller: controller,
+          keyboardType: keyboardType,
+          readOnly: controller != addressController && _customerFieldsLocked,
+          onChanged: (_) => setState(() {}),
+          decoration: _flatFieldDecorationV2(label, suffixIcon: suffix),
+        );
+    final name = field(nameController, l10n.fieldCustomerNameRequiredLabel);
+    final business = field(businessNameController, l10n.fieldBusinessNameLabel);
+    final phone = field(phoneController, l10n.fieldPhoneLabel,
+        keyboardType: TextInputType.phone);
+    final taxId = field(gstinController, l10n.fieldGstinVatLabel);
+    final email = field(emailController, l10n.fieldEmailLabel,
+        keyboardType: TextInputType.emailAddress);
+    final address = field(addressController, l10n.fieldAddressLabel,
+        suffix: IconButton(
+          icon: const Icon(Icons.open_in_full, size: 18),
+          tooltip: l10n.tooltipEditInLargerView,
+          onPressed: () => _editLongTextDialogV2(
+            title: l10n.fieldAddressLabel,
+            controller: addressController,
+          ),
+        ));
     // Same shape as _flatCardV2, plus the optional fixed height (same pattern
     // as _customFieldsSummaryCardV2).
     return Container(
@@ -5501,68 +5550,105 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _lockedV2(locked: _customerLocked, Wrap(
-                  alignment: WrapAlignment.end,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    if (nameController.text.trim().isNotEmpty &&
-                        (selectedCustomer == null || !_customerFormMatchesSelected))
-                      TextButton.icon(
-                        onPressed: _isSavingCustomer ? null : _saveCustomer,
-                        icon: _isSavingCustomer
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.person_add_alt_outlined, size: 16),
-                        label: Text(
-                            _isSavingCustomer ? AppLocalizations.of(context)!.createInvoiceSavingEllipsisLabel : AppLocalizations.of(context)!.createInvoiceSaveCustomerLabel),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        ),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed: _showCustomerPickerDialogV2,
-                      icon: const Icon(Icons.person_search_outlined, size: 16),
-                      label: Text(AppLocalizations.of(context)!.createInvoiceSelectExistingCustomerButton),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(AppBorderRadius.xsmall)),
-                      ),
-                    ),
-                    if (selectedCustomer != null &&
-                        selectedCustomer!.id.trim().isNotEmpty) ...[
-                      if (!_customerFieldsUnlocked)
-                        IconButton(
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          tooltip: 'Edit customer details',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              setState(() => _customerFieldsUnlocked = true),
-                        ),
-                      IconButton(
-                        icon: const Icon(Icons.refresh, size: 18),
-                        tooltip: AppLocalizations.of(context)!.createInvoiceRefreshCustomerTooltip,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _refreshCustomerFromRecord,
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.clear, size: 18),
-                        tooltip: AppLocalizations.of(context)!.createInvoiceClearCustomerTooltip,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _clearCustomerSelection,
-                      ),
-                    ],
-                  ],
-                )),
+                child: _lockedV2(
+                    locked: _customerLocked,
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        if (nameController.text.trim().isNotEmpty &&
+                            (selectedCustomer == null ||
+                                !_customerFormMatchesSelected))
+                          if (compact)
+                            IconButton(
+                              tooltip: l10n.createInvoiceSaveCustomerLabel,
+                              icon: _isSavingCustomer
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2))
+                                  : const Icon(Icons.person_add_alt_outlined,
+                                      size: 18),
+                              onPressed:
+                                  _isSavingCustomer ? null : _saveCustomer,
+                            )
+                          else
+                            TextButton.icon(
+                              onPressed:
+                                  _isSavingCustomer ? null : _saveCustomer,
+                              icon: _isSavingCustomer
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2))
+                                  : const Icon(Icons.person_add_alt_outlined,
+                                      size: 16),
+                              label: Text(_isSavingCustomer
+                                  ? AppLocalizations.of(context)!
+                                      .createInvoiceSavingEllipsisLabel
+                                  : AppLocalizations.of(context)!
+                                      .createInvoiceSaveCustomerLabel),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                              ),
+                            ),
+                        if (compact)
+                          IconButton.outlined(
+                            tooltip:
+                                l10n.createInvoiceSelectExistingCustomerButton,
+                            icon: const Icon(Icons.person_search_outlined,
+                                size: 18),
+                            onPressed: _showCustomerPickerDialogV2,
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: _showCustomerPickerDialogV2,
+                            icon: const Icon(Icons.person_search_outlined,
+                                size: 16),
+                            label: Text(AppLocalizations.of(context)!
+                                .createInvoiceSelectExistingCustomerButton),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(
+                                      AppBorderRadius.xsmall)),
+                            ),
+                          ),
+                        if (selectedCustomer != null &&
+                            selectedCustomer!.id.trim().isNotEmpty) ...[
+                          if (!_customerFieldsUnlocked)
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              tooltip: 'Edit customer details',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(
+                                  () => _customerFieldsUnlocked = true),
+                            ),
+                          IconButton(
+                            icon: const Icon(Icons.refresh, size: 18),
+                            tooltip: AppLocalizations.of(context)!
+                                .createInvoiceRefreshCustomerTooltip,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _refreshCustomerFromRecord,
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            tooltip: AppLocalizations.of(context)!
+                                .createInvoiceClearCustomerTooltip,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _clearCustomerSelection,
+                          ),
+                        ],
+                      ],
+                    )),
               ),
               if (_customerFieldSettings.any)
                 IconButton(
@@ -5594,106 +5680,59 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
           ),
           if (_customerDetailsExpanded)
             _customerCardBodyV2(scroll, [
-          const SizedBox(height: 2),
-          if (selectedCustomer == null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Text(
-                'New or walk-in customer — enter their details below.',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontStyle: FontStyle.italic,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: nameController,
-                  readOnly: _customerFieldsLocked,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.fieldCustomerNameRequiredLabel),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: businessNameController,
-                  readOnly: _customerFieldsLocked,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.fieldBusinessNameLabel),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: phoneController,
-                  readOnly: _customerFieldsLocked,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.fieldPhoneLabel),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              if (_showGstFields) ...[
-                Expanded(
-                  child: TextField(
-                    controller: gstinController,
-                    readOnly: _customerFieldsLocked,
-                    onChanged: (_) => setState(() {}),
-                    decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.fieldGstinVatLabel),
+              const SizedBox(height: 2),
+              if (selectedCustomer == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'New or walk-in customer — enter their details below.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontStyle: FontStyle.italic,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 12),
+              if (compact) ...[
+                ResponsiveFormFields(stack: true, fields: [name, phone]),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(l10n.createInvoiceCustomerDetailsDialogTitle),
+                  children: [
+                    ResponsiveFormFields(stack: true, fields: [
+                      business,
+                      if (_showGstFields) taxId,
+                      email,
+                      address,
+                    ]),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ] else ...[
+                ResponsiveFormFields(
+                    stack: false, fields: [name, business, phone]),
+                const SizedBox(height: 12),
+                ResponsiveFormFields(
+                  stack: false,
+                  fields: [if (_showGstFields) taxId, email, address],
+                ),
               ],
-              Expanded(
-                child: TextField(
-                  controller: emailController,
-                  readOnly: _customerFieldsLocked,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.fieldEmailLabel),
+              // Per-invoice values, never locked (like address): editing them
+              // changes only this invoice's snapshot, not the customer record.
+              Form(
+                key: _customerExtraFormKey,
+                child: CustomerExtraFields(
+                  controller: _customerExtraFields,
+                  settings: _customerFieldSettings,
+                  inline: !compact,
+                  decoration: (label) => _flatFieldDecorationV2(label),
+                  billingName: nameController,
+                  billingPhone: phoneController,
+                  billingAddress: addressController,
+                  datePattern: _datePattern,
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: addressController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.fieldAddressLabel,
-                      suffixIcon: IconButton(
-                        icon: const Icon(Icons.open_in_full, size: 18),
-                        tooltip: AppLocalizations.of(context)!.tooltipEditInLargerView,
-                        onPressed: () => _editLongTextDialogV2(
-                          title: AppLocalizations.of(context)!.fieldAddressLabel,
-                          controller: addressController,
-                        ),
-                      )),
-                ),
-              ),
-            ],
-          ),
-          // Per-invoice values, never locked (like address): editing them
-          // changes only this invoice's snapshot, not the customer record.
-          Form(
-            key: _customerExtraFormKey,
-            child: CustomerExtraFields(
-              controller: _customerExtraFields,
-              settings: _customerFieldSettings,
-              inline: true,
-              decoration: (label) => _flatFieldDecorationV2(label),
-              billingName: nameController,
-              billingPhone: phoneController,
-              billingAddress: addressController,
-              datePattern: _datePattern,
-            ),
-          ),
-          ]),
+            ]),
         ],
       ),
     );
@@ -5716,10 +5755,12 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     ];
     final baseBefore = [for (final c in base) c.text];
     final extraBefore = _customerExtraFields.applyTo(
-        Customer(id: '', name: '', email: '', phone: '', address: '', gstin: ''),
+        Customer(
+            id: '', name: '', email: '', phone: '', address: '', gstin: ''),
         _customerFieldSettings);
     final formKey = GlobalKey<FormState>();
     final locked = _customerFieldsLocked;
+    final compact = MediaQuery.sizeOf(context).width < 600;
 
     Widget field(TextEditingController c, String label,
             {bool readOnly = false, int maxLines = 1}) =>
@@ -5730,19 +5771,15 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
           maxLines: maxLines,
           decoration: _flatFieldDecorationV2(label),
         );
-    Widget row(List<Widget> fields) => Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < fields.length; i++) ...[
-              if (i > 0) const SizedBox(width: 12),
-              Expanded(child: fields[i]),
-            ],
-          ],
-        );
+    Widget row(List<Widget> fields) =>
+        ResponsiveFormFields(stack: compact, fields: fields);
 
     final applied = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: compact
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12)
+            : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
         title: Text(l10n.createInvoiceCustomerDetailsDialogTitle),
         content: SizedBox(
           width: 760,
@@ -5775,7 +5812,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                   CustomerExtraFields(
                     controller: _customerExtraFields,
                     settings: _customerFieldSettings,
-                    inline: true,
+                    inline: !compact,
                     decoration: (label) => _flatFieldDecorationV2(label),
                     billingName: nameController,
                     billingPhone: phoneController,
@@ -5932,13 +5969,15 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
           InkWell(
             onTap: () {
               if (!mounted) return;
-              setState(() => _invoiceDetailsExpanded = !_invoiceDetailsExpanded);
+              setState(
+                  () => _invoiceDetailsExpanded = !_invoiceDetailsExpanded);
             },
             child: Row(
               children: [
                 Expanded(
                   child: Text(
-                    AppLocalizations.of(context)!.createInvoiceDetailsHeading(_invoiceTypeLabel(invoiceType).toUpperCase()),
+                    AppLocalizations.of(context)!.createInvoiceDetailsHeading(
+                        _invoiceTypeLabel(invoiceType).toUpperCase()),
                     style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -5955,123 +5994,133 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             ),
           ),
           if (_invoiceDetailsExpanded) ...[
-          const SizedBox(height: 14),
-          if (_isReturnDoc)
-            TextField(
-              enabled: false,
-              controller:
-                  TextEditingController(text: _invoiceTypeLabel(invoiceType)),
-              decoration: _flatFieldDecorationV2(
-                  AppLocalizations.of(context)!.createInvoiceTypeFieldLabel),
-            )
-          else
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              value: invoiceType,
-              decoration: _flatFieldDecorationV2(
-                AppLocalizations.of(context)!.createInvoiceTypeFieldLabel,
-                helperText: (isEditing || widget.convertFromQuotationId != null)
-                    ? AppLocalizations.of(context)!.createInvoiceTypeLockedHelperText
-                    : null,
-              ),
-              items: [
-                DropdownMenuItem(value: 'Invoice', child: Text(AppLocalizations.of(context)!.labelInvoice)),
-                DropdownMenuItem(value: 'Quotation', child: Text(AppLocalizations.of(context)!.labelQuotation)),
-                DropdownMenuItem(value: 'Receipt', child: Text(AppLocalizations.of(context)!.labelReceipt)),
-              ],
-              onChanged: (isEditing || widget.convertFromQuotationId != null)
-                  ? null
-                  : (value) {
-                      if (value != null) resetInvoiceType(value);
-                    },
-            ),
-          if (_isReturnDoc) ...[
-            const SizedBox(height: 12),
-            _againstInvoiceFieldV2(),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              value: _returnReason.isEmpty ? 'Other' : _returnReason,
-              decoration: _flatFieldDecorationV2(
-                  AppLocalizations.of(context)!.returnReasonLabel),
-              items: [
-                for (final r in const [
-                  'Price revision',
-                  'Goods returned',
-                  'Billing correction',
-                  'Goodwill / discount',
-                  'Other'
-                ])
-                  DropdownMenuItem(
-                      value: r,
-                      child: Text(returnReasonLabel(
-                          AppLocalizations.of(context)!, r))),
-              ],
-              onChanged: (v) => setState(() => _returnReason = v ?? 'Other'),
-            ),
-            if (invoiceType == 'Credit Note') ...[
-              const SizedBox(height: 12),
-              DropdownButtonFormField<CreditSettlement>(
-                isExpanded: true,
-                value: _creditSettlement == CreditSettlement.reduceInvoice &&
-                        !_canReduceInvoice
-                    ? CreditSettlement.customerCredit
-                    : _creditSettlement,
+            const SizedBox(height: 14),
+            if (_isReturnDoc)
+              TextField(
+                enabled: false,
+                controller:
+                    TextEditingController(text: _invoiceTypeLabel(invoiceType)),
                 decoration: _flatFieldDecorationV2(
-                    AppLocalizations.of(context)!.returnSettlementLabel),
-                items: [
-                  if (_canReduceInvoice)
-                    DropdownMenuItem(
-                        value: CreditSettlement.reduceInvoice,
-                        child: Text(AppLocalizations.of(context)!
-                            .returnSettlementReduceInvoice(
-                                '$_currencySymbol${AmountFormat.money(_againstInvoice!.outstandingBalance)}'))),
-                  DropdownMenuItem(
-                      value: CreditSettlement.customerCredit,
-                      child: Text(AppLocalizations.of(context)!
-                          .returnSettlementKeepCredit)),
-                  DropdownMenuItem(
-                      value: CreditSettlement.refund,
-                      child: Text(AppLocalizations.of(context)!
-                          .returnSettlementRefundNow)),
-                ],
-                onChanged: (v) => setState(() =>
-                    _creditSettlement = v ?? CreditSettlement.customerCredit),
-              ),
-              if (_creditSettlement == CreditSettlement.refund) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  value: _refundMethod,
-                  decoration: _flatFieldDecorationV2(
-                      AppLocalizations.of(context)!.returnRefundMethodLabel),
-                  items: [
-                    for (final m in const [
-                      'Cash',
-                      'Bank Transfer',
-                      'Check',
-                      'Online',
-                      'Other'
-                    ])
-                      DropdownMenuItem(
-                          value: m,
-                          child: Text(refundMethodLabel(
-                              AppLocalizations.of(context)!, m))),
-                  ],
-                  onChanged: (v) => setState(() => _refundMethod = v ?? 'Cash'),
+                    AppLocalizations.of(context)!.createInvoiceTypeFieldLabel),
+              )
+            else
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: invoiceType,
+                decoration: _flatFieldDecorationV2(
+                  AppLocalizations.of(context)!.createInvoiceTypeFieldLabel,
+                  helperText:
+                      (isEditing || widget.convertFromQuotationId != null)
+                          ? AppLocalizations.of(context)!
+                              .createInvoiceTypeLockedHelperText
+                          : null,
                 ),
+                items: [
+                  DropdownMenuItem(
+                      value: 'Invoice',
+                      child: Text(AppLocalizations.of(context)!.labelInvoice)),
+                  DropdownMenuItem(
+                      value: 'Quotation',
+                      child:
+                          Text(AppLocalizations.of(context)!.labelQuotation)),
+                  DropdownMenuItem(
+                      value: 'Receipt',
+                      child: Text(AppLocalizations.of(context)!.labelReceipt)),
+                ],
+                onChanged: (isEditing || widget.convertFromQuotationId != null)
+                    ? null
+                    : (value) {
+                        if (value != null) resetInvoiceType(value);
+                      },
+              ),
+            if (_isReturnDoc) ...[
+              const SizedBox(height: 12),
+              _againstInvoiceFieldV2(),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: _returnReason.isEmpty ? 'Other' : _returnReason,
+                decoration: _flatFieldDecorationV2(
+                    AppLocalizations.of(context)!.returnReasonLabel),
+                items: [
+                  for (final r in const [
+                    'Price revision',
+                    'Goods returned',
+                    'Billing correction',
+                    'Goodwill / discount',
+                    'Other'
+                  ])
+                    DropdownMenuItem(
+                        value: r,
+                        child: Text(returnReasonLabel(
+                            AppLocalizations.of(context)!, r))),
+                ],
+                onChanged: (v) => setState(() => _returnReason = v ?? 'Other'),
+              ),
+              if (invoiceType == 'Credit Note') ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<CreditSettlement>(
+                  isExpanded: true,
+                  value: _creditSettlement == CreditSettlement.reduceInvoice &&
+                          !_canReduceInvoice
+                      ? CreditSettlement.customerCredit
+                      : _creditSettlement,
+                  decoration: _flatFieldDecorationV2(
+                      AppLocalizations.of(context)!.returnSettlementLabel),
+                  items: [
+                    if (_canReduceInvoice)
+                      DropdownMenuItem(
+                          value: CreditSettlement.reduceInvoice,
+                          child: Text(AppLocalizations.of(context)!
+                              .returnSettlementReduceInvoice(
+                                  '$_currencySymbol${AmountFormat.money(_againstInvoice!.outstandingBalance)}'))),
+                    DropdownMenuItem(
+                        value: CreditSettlement.customerCredit,
+                        child: Text(AppLocalizations.of(context)!
+                            .returnSettlementKeepCredit)),
+                    DropdownMenuItem(
+                        value: CreditSettlement.refund,
+                        child: Text(AppLocalizations.of(context)!
+                            .returnSettlementRefundNow)),
+                  ],
+                  onChanged: (v) => setState(() =>
+                      _creditSettlement = v ?? CreditSettlement.customerCredit),
+                ),
+                if (_creditSettlement == CreditSettlement.refund) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: _refundMethod,
+                    decoration: _flatFieldDecorationV2(
+                        AppLocalizations.of(context)!.returnRefundMethodLabel),
+                    items: [
+                      for (final m in const [
+                        'Cash',
+                        'Bank Transfer',
+                        'Check',
+                        'Online',
+                        'Other'
+                      ])
+                        DropdownMenuItem(
+                            value: m,
+                            child: Text(refundMethodLabel(
+                                AppLocalizations.of(context)!, m))),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _refundMethod = v ?? 'Cash'),
+                  ),
+                ],
               ],
             ],
-          ],
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
+            const SizedBox(height: 12),
+            ResponsiveFormFields(
+              stack: MediaQuery.sizeOf(context).width < 600,
+              fields: [
+                TextField(
                   controller: dateController,
                   readOnly: true,
-                  decoration: _flatFieldDecorationV2(AppLocalizations.of(context)!.createInvoiceOrderDateLabel,
+                  decoration: _flatFieldDecorationV2(
+                      AppLocalizations.of(context)!.createInvoiceOrderDateLabel,
                       suffixIcon: const Icon(Icons.calendar_today, size: 16)),
                   onTap: () async {
                     final picked = await showDatePicker(
@@ -6098,83 +6147,95 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                     }
                   },
                 ),
-              ),
-              if (_showTimeInPdf) ...[
-                const SizedBox(width: 8),
-                Expanded(flex: 2, child: _orderTimeFieldV2()),
+                if (_showTimeInPdf) _orderTimeFieldV2(),
               ],
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: dueDateController,
-            readOnly: true,
-            decoration: _flatFieldDecorationV2(
-              AppLocalizations.of(context)!.createInvoiceDueDateLabel,
-              suffixIcon: dueDateController.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, size: 16),
-                      onPressed: () {
-                        if (!mounted) return;
-                        setState(() {
-                          _selectedDueDate = null;
-                          dueDateController.clear();
-                        });
-                      },
-                    )
-                  : const Icon(Icons.calendar_today, size: 16),
             ),
-            onTap: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: _selectedDueDate ?? DateTime.now(),
-                firstDate: DateTime(2000),
-                lastDate: DateTime(2100),
-              );
-              if (picked != null) {
-                if (!mounted) return;
-                setState(() {
-                  _selectedDueDate = picked;
-                  dueDateController.text =
-                      DateFormat(_datePattern).format(picked);
-                });
-              }
-            },
-          ),
-          if (invoiceType == 'Invoice') ...[
             const SizedBox(height: 12),
-            DropdownButtonFormField<String?>(
-              isExpanded: true,
-              value: invoiceTitle,
+            TextField(
+              controller: dueDateController,
+              readOnly: true,
               decoration: _flatFieldDecorationV2(
-                  _showGstFields ? AppLocalizations.of(context)!.createInvoiceGstTitleLabel : AppLocalizations.of(context)!.createInvoiceTaxTitleLabel),
-              items: [
-                DropdownMenuItem(value: null, child: Text(AppLocalizations.of(context)!.labelInvoice)),
-                DropdownMenuItem(
-                    value: 'Tax Invoice', child: Text(AppLocalizations.of(context)!.gstTitleTaxInvoiceLabel)),
-                DropdownMenuItem(
-                    value: 'Bill of Supply', child: Text(AppLocalizations.of(context)!.gstTitleBillOfSupplyLabel)),
-                DropdownMenuItem(
-                    value: 'Invoice-cum-Bill of Supply',
-                    child: Text(AppLocalizations.of(context)!.gstTitleInvoiceCumBillLabel)),
-                DropdownMenuItem(
-                    value: 'Cash Bill', child: Text(AppLocalizations.of(context)!.gstTitleCashBillLabel)),
-                // Real Credit / Debit Notes are their own types now; kept only
-                // so invoices saved with these titles still show them.
-                if (invoiceTitle == 'Credit Note')
-                  DropdownMenuItem(
-                      value: 'Credit Note', child: Text(AppLocalizations.of(context)!.gstTitleCreditNoteLabel)),
-                if (invoiceTitle == 'Debit Note')
-                  DropdownMenuItem(
-                      value: 'Debit Note', child: Text(AppLocalizations.of(context)!.gstTitleDebitNoteLabel)),
-                DropdownMenuItem(
-                    value: 'Revised Invoice', child: Text(AppLocalizations.of(context)!.gstTitleRevisedInvoiceLabel)),
-              ],
-              onChanged: (value) => setState(() => invoiceTitle = value),
+                AppLocalizations.of(context)!.createInvoiceDueDateLabel,
+                suffixIcon: dueDateController.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 16),
+                        onPressed: () {
+                          if (!mounted) return;
+                          setState(() {
+                            _selectedDueDate = null;
+                            dueDateController.clear();
+                          });
+                        },
+                      )
+                    : const Icon(Icons.calendar_today, size: 16),
+              ),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _selectedDueDate ?? DateTime.now(),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(2100),
+                );
+                if (picked != null) {
+                  if (!mounted) return;
+                  setState(() {
+                    _selectedDueDate = picked;
+                    dueDateController.text =
+                        DateFormat(_datePattern).format(picked);
+                  });
+                }
+              },
             ),
-          ],
-          const SizedBox(height: 12),
-          _pdfNumberOverrideFieldV2(),
+            if (invoiceType == 'Invoice') ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String?>(
+                isExpanded: true,
+                value: invoiceTitle,
+                decoration: _flatFieldDecorationV2(_showGstFields
+                    ? AppLocalizations.of(context)!.createInvoiceGstTitleLabel
+                    : AppLocalizations.of(context)!.createInvoiceTaxTitleLabel),
+                items: [
+                  DropdownMenuItem(
+                      value: null,
+                      child: Text(AppLocalizations.of(context)!.labelInvoice)),
+                  DropdownMenuItem(
+                      value: 'Tax Invoice',
+                      child: Text(AppLocalizations.of(context)!
+                          .gstTitleTaxInvoiceLabel)),
+                  DropdownMenuItem(
+                      value: 'Bill of Supply',
+                      child: Text(AppLocalizations.of(context)!
+                          .gstTitleBillOfSupplyLabel)),
+                  DropdownMenuItem(
+                      value: 'Invoice-cum-Bill of Supply',
+                      child: Text(AppLocalizations.of(context)!
+                          .gstTitleInvoiceCumBillLabel)),
+                  DropdownMenuItem(
+                      value: 'Cash Bill',
+                      child: Text(
+                          AppLocalizations.of(context)!.gstTitleCashBillLabel)),
+                  // Real Credit / Debit Notes are their own types now; kept only
+                  // so invoices saved with these titles still show them.
+                  if (invoiceTitle == 'Credit Note')
+                    DropdownMenuItem(
+                        value: 'Credit Note',
+                        child: Text(AppLocalizations.of(context)!
+                            .gstTitleCreditNoteLabel)),
+                  if (invoiceTitle == 'Debit Note')
+                    DropdownMenuItem(
+                        value: 'Debit Note',
+                        child: Text(AppLocalizations.of(context)!
+                            .gstTitleDebitNoteLabel)),
+                  DropdownMenuItem(
+                      value: 'Revised Invoice',
+                      child: Text(AppLocalizations.of(context)!
+                          .gstTitleRevisedInvoiceLabel)),
+                ],
+                onChanged: (value) => setState(() => invoiceTitle = value),
+              ),
+            ],
+            const SizedBox(height: 12),
+            _pdfNumberOverrideFieldV2(),
           ],
         ],
       ),
@@ -6182,110 +6243,123 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   }
 
   Widget _productQuickAddBarV2() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          // The ancestor Focus intercepts arrow-key / escape events before
-          // they reach the TextField, so you can move through the dropdown
-          // results with the keyboard instead of only being able to click.
-          child: Focus(
-            onKeyEvent: (node, event) {
-              if (!_showProductDropdownV2 || filteredProducts.isEmpty) {
-                return KeyEventResult.ignored;
-              }
-              if (event is KeyDownEvent || event is KeyRepeatEvent) {
-                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                  setState(() {
-                    _highlightedProductIndexV2 =
-                        (_highlightedProductIndexV2 + 1)
-                            .clamp(0, filteredProducts.length - 1);
-                  });
-                  _ensureHighlightedProductVisibleV2();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                  setState(() {
-                    _highlightedProductIndexV2 =
-                        (_highlightedProductIndexV2 - 1)
-                            .clamp(0, filteredProducts.length - 1);
-                  });
-                  _ensureHighlightedProductVisibleV2();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.escape) {
-                  setState(() => _showProductDropdownV2 = false);
-                  return KeyEventResult.handled;
-                }
-              }
-              return KeyEventResult.ignored;
-            },
-            child: TextField(
-              controller: searchController,
-              focusNode: _productSearchFocusNodeV2,
-              onChanged: (value) {
-                _filterProducts(value);
-                setState(() {
-                  _showProductDropdownV2 = value.trim().isNotEmpty;
-                  _highlightedProductIndexV2 = 0;
-                });
-              },
-              onSubmitted: (_) async {
-                // Enter before the debounce fired (fast typing / scanner):
-                // search now so the stale list isn't picked from.
-                if (_productSearchDebounce?.isActive ?? false) {
-                  _productSearchDebounce!.cancel();
-                  await _runProductSearch(searchController.text);
-                  if (!mounted) return;
-                }
-                if (_showProductDropdownV2 && filteredProducts.isNotEmpty) {
-                  final index = _highlightedProductIndexV2.clamp(
-                      0, filteredProducts.length - 1);
-                  _selectProductFromDropdownV2(filteredProducts[index]);
-                }
-              },
-              decoration: _flatFieldDecorationV2(
-                AppLocalizations.of(context)!.createInvoiceSearchProductLabel,
-                prefixIcon: const Icon(Icons.search, size: 18),
-                suffixIcon: searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 16),
-                        onPressed: () {
-                          searchController.clear();
-                          setState(() => _showProductDropdownV2 = false);
-                        },
-                      )
-                    : null,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 500;
+        final l10n = AppLocalizations.of(context)!;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              // The ancestor Focus intercepts arrow-key / escape events before
+              // they reach the TextField, so you can move through the dropdown
+              // results with the keyboard instead of only being able to click.
+              child: Focus(
+                onKeyEvent: (node, event) {
+                  if (!_showProductDropdownV2 || filteredProducts.isEmpty) {
+                    return KeyEventResult.ignored;
+                  }
+                  if (event is KeyDownEvent || event is KeyRepeatEvent) {
+                    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                      setState(() {
+                        _highlightedProductIndexV2 =
+                            (_highlightedProductIndexV2 + 1)
+                                .clamp(0, filteredProducts.length - 1);
+                      });
+                      _ensureHighlightedProductVisibleV2();
+                      return KeyEventResult.handled;
+                    }
+                    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                      setState(() {
+                        _highlightedProductIndexV2 =
+                            (_highlightedProductIndexV2 - 1)
+                                .clamp(0, filteredProducts.length - 1);
+                      });
+                      _ensureHighlightedProductVisibleV2();
+                      return KeyEventResult.handled;
+                    }
+                    if (event.logicalKey == LogicalKeyboardKey.escape) {
+                      setState(() => _showProductDropdownV2 = false);
+                      return KeyEventResult.handled;
+                    }
+                  }
+                  return KeyEventResult.ignored;
+                },
+                child: TextField(
+                  controller: searchController,
+                  focusNode: _productSearchFocusNodeV2,
+                  onChanged: (value) {
+                    _filterProducts(value);
+                    setState(() {
+                      _showProductDropdownV2 = value.trim().isNotEmpty;
+                      _highlightedProductIndexV2 = 0;
+                    });
+                  },
+                  decoration: _flatFieldDecorationV2(
+                    AppLocalizations.of(context)!
+                        .createInvoiceSearchProductLabel,
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: searchController.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 16),
+                            onPressed: () {
+                              searchController.clear();
+                              setState(() => _showProductDropdownV2 = false);
+                            },
+                          )
+                        : null,
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        OutlinedButton.icon(
-          onPressed: _addAdHocItemDialog,
-          icon: const Icon(Icons.add, size: 16),
-          label: Text(AppLocalizations.of(context)!.createInvoiceCustomItemButton),
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-          ),
-        ),
-        // Notes return / charge what was sold — no new catalogue products.
-        if (!_isReturnDoc) ...[
-        const SizedBox(width: 8),
-        OutlinedButton.icon(
-          onPressed: _addNewProductV2,
-          icon: const Icon(Icons.inventory_2_outlined, size: 16),
-          label: Text(AppLocalizations.of(context)!.productFormNewProductButton),
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-          ),
-        ),
-        ],
-      ],
+            const SizedBox(width: 8),
+            if (compact)
+              IconButton.outlined(
+                tooltip: l10n.createInvoiceCustomItemButton,
+                onPressed: _addAdHocItemDialog,
+                icon: const Icon(Icons.add, size: 18),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _addAdHocItemDialog,
+                icon: const Icon(Icons.add, size: 16),
+                label: Text(AppLocalizations.of(context)!
+                    .createInvoiceCustomItemButton),
+                style: OutlinedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(AppBorderRadius.xsmall)),
+                ),
+              ),
+            // Notes return / charge what was sold — no new catalogue products.
+            if (!_isReturnDoc) ...[
+              const SizedBox(width: 8),
+              if (compact)
+                IconButton.outlined(
+                  tooltip: l10n.productFormNewProductButton,
+                  onPressed: _addNewProductV2,
+                  icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: _addNewProductV2,
+                  icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                  label: Text(AppLocalizations.of(context)!
+                      .productFormNewProductButton),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 13),
+                    shape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(AppBorderRadius.xsmall)),
+                  ),
+                ),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -6503,7 +6577,55 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   }
 
   Widget _buildInvoiceItemRowV2(int index) {
+    return LayoutBuilder(
+      builder: (context, constraints) => _invoiceItemContentV2(
+        index,
+        compact: constraints.maxWidth < 480,
+      ),
+    );
+  }
+
+  Widget _invoiceItemContentV2(int index, {required bool compact}) {
     final item = invoiceItems[index];
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      children: [
+        Text(
+          '$_currencySymbol${AmountFormat.money(item.total)}',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        if (!_lockedByCreditNotes) ...[
+          if (item.product.id.startsWith('custom-') &&
+              !_savedAdHocIds.contains(item.product.id)) ...[
+            IconButton(
+              icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+              tooltip: AppLocalizations.of(context)!
+                  .createInvoiceSaveToProductListTooltip,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _saveAdHocItemV2(item),
+            ),
+          ],
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            tooltip: AppLocalizations.of(context)!.tooltipEditItem,
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _editInvoiceItem(index),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline, size: 18),
+            tooltip: AppLocalizations.of(context)!.tooltipRemoveItem,
+            visualDensity: VisualDensity.compact,
+            color: Theme.of(context).colorScheme.error,
+            onPressed: () {
+              if (!mounted) return;
+              setState(() => invoiceItems.removeAt(index));
+            },
+          ),
+        ],
+      ],
+    );
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
@@ -6513,211 +6635,205 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
               BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 30,
-            height: 30,
-            margin: const EdgeInsets.only(top: 2),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Theme.of(context).primaryColor.withValues(alpha: 0.12),
-            ),
-            child: Text(
-              '${index + 1}',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                color: Theme.of(context).primaryColor,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                margin: const EdgeInsets.only(top: 2),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Theme.of(context).primaryColor.withValues(alpha: 0.12),
+                ),
+                child: Text(
+                  '${index + 1}',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).primaryColor,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
-                      child: Text(
-                        _showAliasNameInPdf &&
-                                (item.product.aliasName
-                                        ?.trim()
-                                        .isNotEmpty ??
-                                    false)
-                            ? '${item.product.name} (${item.product.aliasName})'
-                            : item.product.name,
-                        style: const TextStyle(
-                            fontSize: AppFontSize.medium,
-                            fontWeight: FontWeight.bold),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (_columnsConfig.type &&
-                        _businessType == BusinessType.both) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color:
-                              Theme.of(context).colorScheme.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(20),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _showAliasNameInPdf &&
+                                    (item.product.aliasName
+                                            ?.trim()
+                                            .isNotEmpty ??
+                                        false)
+                                ? '${item.product.name} (${item.product.aliasName})'
+                                : item.product.name,
+                            style: const TextStyle(
+                                fontSize: AppFontSize.medium,
+                                fontWeight: FontWeight.bold),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
+                        if (_columnsConfig.type &&
+                            _businessType == BusinessType.both) ...[
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                item.product.type == 'service'
+                                    ? 'Service'
+                                    : 'Product',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (_columnsConfig.description &&
+                        item.effectiveDescription.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3, right: 8),
                         child: Text(
-                          item.product.type == 'service'
-                              ? 'Service'
-                              : 'Product',
+                          item.effectiveDescription,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.3,
+                            fontSize: 13,
+                            fontStyle: FontStyle.italic,
                             color:
                                 Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ),
-                    ],
-                  ],
-                ),
-                if (_columnsConfig.description &&
-                    item.effectiveDescription.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, right: 8),
-                    child: Text(
-                      item.effectiveDescription,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontStyle: FontStyle.italic,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 16,
+                        runSpacing: 4,
+                        children: [
+                          if (item.unitPrice != null)
+                            _buildItemDetail('Price',
+                                '$_currencySymbol${AmountFormat.money(item.effectivePrice)} *',
+                                color: Colors.orange[700])
+                          else
+                            _buildItemDetail('Price',
+                                '$_currencySymbol${AmountFormat.money(item.product.price)}'),
+                          if (_taxMode == TaxMode.perItem)
+                            _buildItemDetail('Tax',
+                                '${AppFormatters.formatTaxRate(item.product.tax_rate)}%'),
+                          if (item.product.priceIncludesTax) ...[
+                            _buildItemDetail(
+                                _taxMode == TaxMode.perItem ? '' : 'Tax',
+                                'Inclusive',
+                                color: Colors.teal[700]),
+                            _buildItemDetail('Net Price',
+                                '$_currencySymbol${AmountFormat.money(InvoiceTotalsCalculator.netPrice(price: item.effectivePrice, taxRatePercent: item.product.tax_rate, priceIncludesTax: true))}',
+                                color: Colors.teal[700]),
+                          ],
+                          if (_columnsConfig.hsncode)
+                            _buildItemDetail(
+                                'HSN/SAC', item.product.hsncode.toString()),
+                          if (_showQuantity)
+                            _buildItemDetail(
+                                _quantityLabel.trim().isNotEmpty
+                                    ? _quantityLabel.trim()
+                                    : 'Qty',
+                                '${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt().toString() : item.quantity.toString()}'
+                                '${item.effectiveUnit.trim().isEmpty ? '' : ' ${item.effectiveUnit}'}'),
+                          if (_columnsConfig.defaultDiscount ||
+                              item.discount > 0)
+                            _buildItemDetail(
+                                'Discount',
+                                item.discountIsPercent
+                                    ? '${item.discount.toStringAsFixed(2)}%'
+                                    : '$_currencySymbol${AmountFormat.money(item.discount)}${item.discountPerUnit ? ' ×qty' : ''}'),
+                          if (!item.discountIsPercent &&
+                              item.discountPerUnit &&
+                              item.discount > 0)
+                            _buildItemDetail('Net',
+                                '$_currencySymbol${AmountFormat.money(item.effectivePrice - item.discount)}/item',
+                                color: Colors.teal[700]),
+                          if (item.extraCost != null && item.extraCost! > 0)
+                            _buildItemDetail('Extra',
+                                '+$_currencySymbol${AmountFormat.money(item.extraCost!)}',
+                                color: Colors.teal[700]),
+                          // Credit note: qty still returnable (linked invoice)
+                          // and whether this line goes back into stock.
+                          if (invoiceType == 'Credit Note' &&
+                              _againstInvoice != null)
+                            _buildItemDetail(
+                                AppLocalizations.of(context)!.returnColLeft,
+                                _fmtQty(math.max(
+                                    0.0, _creditNoteLeft(item.product.id))),
+                                color: Colors.orange[800]),
+                          if (invoiceType == 'Credit Note' && _canRestock(item))
+                            InkWell(
+                              onTap: () => setState(
+                                  () => item.restocked = !item.restocked),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: Checkbox(
+                                      value: item.restocked,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      visualDensity: VisualDensity.compact,
+                                      onChanged: (v) => setState(
+                                          () => item.restocked = v ?? true),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                      AppLocalizations.of(context)!
+                                          .returnColToStock,
+                                      style: const TextStyle(fontSize: 13)),
+                                ],
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Wrap(
-                    spacing: 16,
-                    runSpacing: 4,
-                    children: [
-                      if (item.unitPrice != null)
-                        _buildItemDetail('Price',
-                            '$_currencySymbol${AmountFormat.money(item.effectivePrice)} *',
-                            color: Colors.orange[700])
-                      else
-                        _buildItemDetail('Price',
-                            '$_currencySymbol${AmountFormat.money(item.product.price)}'),
-                      if (_taxMode == TaxMode.perItem)
-                        _buildItemDetail(
-                            'Tax', '${AppFormatters.formatTaxRate(item.product.tax_rate)}%'),
-                      if (item.product.priceIncludesTax) ...[
-                        _buildItemDetail(
-                            _taxMode == TaxMode.perItem ? '' : 'Tax',
-                            'Inclusive',
-                            color: Colors.teal[700]),
-                        _buildItemDetail('Net Price',
-                            '$_currencySymbol${AmountFormat.money(InvoiceTotalsCalculator.netPrice(price: item.effectivePrice, taxRatePercent: item.product.tax_rate, priceIncludesTax: true))}',
-                            color: Colors.teal[700]),
-                      ],
-                      if (_columnsConfig.hsncode)
-                        _buildItemDetail(
-                            'HSN/SAC', item.product.hsncode.toString()),
-                      if (_showQuantity)
-                        _buildItemDetail(
-                            _quantityLabel.trim().isNotEmpty
-                                ? _quantityLabel.trim()
-                                : 'Qty',
-                            '${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt().toString() : item.quantity.toString()}'
-                            '${item.effectiveUnit.trim().isEmpty ? '' : ' ${item.effectiveUnit}'}'),
-                      if (_columnsConfig.defaultDiscount || item.discount > 0)
-                        _buildItemDetail('Discount',
-                            item.discountIsPercent
-                                ? '${item.discount.toStringAsFixed(2)}%'
-                                : '$_currencySymbol${AmountFormat.money(item.discount)}${item.discountPerUnit ? ' ×qty' : ''}'),
-                      if (!item.discountIsPercent && item.discountPerUnit && item.discount > 0)
-                        _buildItemDetail('Net',
-                            '$_currencySymbol${AmountFormat.money(item.effectivePrice - item.discount)}/item',
-                            color: Colors.teal[700]),
-                      if (item.extraCost != null && item.extraCost! > 0)
-                        _buildItemDetail('Extra',
-                            '+$_currencySymbol${AmountFormat.money(item.extraCost!)}',
-                            color: Colors.teal[700]),
-                      // Credit note: qty still returnable (linked invoice)
-                      // and whether this line goes back into stock.
-                      if (invoiceType == 'Credit Note' && _againstInvoice != null)
-                        _buildItemDetail(
-                            AppLocalizations.of(context)!.returnColLeft,
-                            _fmtQty(math.max(
-                                0.0, _creditNoteLeft(item.product.id))),
-                            color: Colors.orange[800]),
-                      if (invoiceType == 'Credit Note' && _canRestock(item))
-                        InkWell(
-                          onTap: () =>
-                              setState(() => item.restocked = !item.restocked),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: Checkbox(
-                                  value: item.restocked,
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  visualDensity: VisualDensity.compact,
-                                  onChanged: (v) => setState(
-                                      () => item.restocked = v ?? true),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(AppLocalizations.of(context)!.returnColToStock,
-                                  style: const TextStyle(fontSize: 13)),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            '$_currencySymbol${AmountFormat.money(item.total)}',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          if (!_lockedByCreditNotes) ...[
-            if (item.product.id.startsWith('custom-') &&
-                !_savedAdHocIds.contains(item.product.id)) ...[
-              const SizedBox(width: 6),
-              IconButton(
-                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                tooltip: AppLocalizations.of(context)!.createInvoiceSaveToProductListTooltip,
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _saveAdHocItemV2(item),
               ),
+              if (!compact) ...[
+                const SizedBox(width: 12),
+                actions,
+              ],
             ],
-            IconButton(
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              tooltip: AppLocalizations.of(context)!.tooltipEditItem,
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _editInvoiceItem(index),
+          ),
+          if (compact)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                  alignment: AlignmentDirectional.centerEnd, child: actions),
             ),
-            IconButton(
-              icon: const Icon(Icons.delete_outline, size: 18),
-              tooltip: AppLocalizations.of(context)!.tooltipRemoveItem,
-              visualDensity: VisualDensity.compact,
-              color: Theme.of(context).colorScheme.error,
-              onPressed: () {
-                if (!mounted) return;
-                setState(() => invoiceItems.removeAt(index));
-              },
-            ),
-          ],
         ],
       ),
     );
@@ -7749,104 +7865,81 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Previously: SizedBox(60) + Expanded(Wrap(...)) + SizedBox(12) +
-          // a fixed-size Save/Update button (with a "(Ctrl+S)" hint baked
-          // into its label) + SizedBox(60). Only the Wrap could shrink —
-          // the two 60px bookends and the button's own intrinsic width set
-          // a hard minimum for the row, so a narrow window could come up
-          // just short (as little as a few pixels) and overflow. The
-          // bookends now shrink away on narrow windows, the button's
-          // "(Ctrl+S)" hint drops (it's still in the tooltip), and the
-          // button itself is wrapped in Flexible with ellipsis as a
-          // last-resort safety net.
           final compact = constraints.maxWidth < 560;
-          final bookend = compact ? 0.0 : 60.0;
-          return Row(
-            children: [
-              SizedBox(width: bookend),
-              Expanded(
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    _buildActionButton(
-                      icon: Icons.visibility_outlined,
-                      label: AppLocalizations.of(context)!.actionView,
-                      color: Colors.green,
-                      onPressed: _invoice != null
-                          ? () => InvoicePdfServices.showInvoiceDetails(
-                              context, _invoice!)
-                          : null,
-                    ),
-                    _buildActionButton(
-                      icon: Icons.picture_as_pdf_outlined,
-                      label: AppLocalizations.of(context)!.createInvoicePreviewLabel,
-                      tooltip: AppLocalizations.of(context)!.createInvoicePreviewTooltip,
-                      color: Colors.purple,
-                      onPressed: hasSavedRow
-                          ? () => InvoicePdfServices.previewPDF(context, _invoice!)
-                          : null,
-                    ),
-                    _buildActionButton(
-                      icon: Icons.download_outlined,
-                      label: AppLocalizations.of(context)!.createInvoiceDownloadLabel,
-                      color: Colors.deepPurple,
-                      onPressed: hasSavedRow && !isDraftRow
-                          ? () => PDFService.downloadPDF(context, _invoice!)
-                          : null,
-                    ),
-                    _buildActionButton(
-                      icon: Icons.print_outlined,
-                      label: AppLocalizations.of(context)!.actionPrint,
-                      tooltip: isDraftRow
-                          ? AppLocalizations.of(context)!.createInvoiceDraftPrintTooltip
-                          : AppLocalizations.of(context)!.createInvoicePrintTooltip,
-                      color: Colors.blue,
-                      onPressed: hasSavedRow && !isDraftRow
-                          ? () => InvoicePdfServices.generatePDF(context, _invoice!)
-                          : null,
-                    ),
-                    if (ref.watch(attachmentsEnabledProvider))
-                      _buildActionButton(
-                        icon: Icons.attach_file,
-                        label: _attachmentDrafts.isEmpty
-                            ? AppLocalizations.of(context)!.attachmentsTitle
-                            : '${AppLocalizations.of(context)!.attachmentsTitle} (${_attachmentDrafts.length})',
-                        tooltip: _attachmentDrafts.isEmpty
-                            ? AppLocalizations.of(context)!.attachmentsNone
-                            : AppLocalizations.of(context)!.attachmentsSummary(
-                                _attachmentDrafts.where((d) => d.isPublic).length,
-                                _attachmentDrafts.where((d) => !d.isPublic).length),
-                        color: Colors.teal,
-                        onPressed: _openAttachmentsV2,
-                      ),
-                    // Dot = the invoice has private notes.
-                    Badge(
-                      isLabelVisible: !_privateNotesOpen &&
-                          privateNotesController.text.trim().isNotEmpty,
-                      smallSize: 10,
-                      child: _buildActionButton(
-                        icon: Icons.lock_outline,
-                        label: AppLocalizations.of(context)!
-                            .invoiceDetailsPrivateNotesTitle,
-                        color: Colors.indigo,
-                        onPressed: () => setState(
-                            () => _privateNotesOpen = !_privateNotesOpen),
-                      ),
-                    ),
-                  ],
-                ),
+          final l10n = AppLocalizations.of(context)!;
+          final hasNotes = !_privateNotesOpen &&
+              privateNotesController.text.trim().isNotEmpty;
+          final actions = <({
+            IconData icon,
+            String label,
+            Color color,
+            VoidCallback? run,
+            String? tooltip,
+          })>[
+            (
+              icon: Icons.visibility_outlined,
+              label: l10n.actionView,
+              color: Colors.green,
+              run: hasSavedRow
+                  ? () =>
+                      InvoicePdfServices.showInvoiceDetails(context, _invoice!)
+                  : null,
+              tooltip: null,
+            ),
+            (
+              icon: Icons.picture_as_pdf_outlined,
+              label: l10n.createInvoicePreviewLabel,
+              color: Colors.purple,
+              run: hasSavedRow
+                  ? () => InvoicePdfServices.previewPDF(context, _invoice!)
+                  : null,
+              tooltip: l10n.createInvoicePreviewTooltip,
+            ),
+            (
+              icon: Icons.download_outlined,
+              label: l10n.createInvoiceDownloadLabel,
+              color: Colors.deepPurple,
+              run: hasSavedRow && !isDraftRow
+                  ? () => PDFService.downloadPDF(context, _invoice!)
+                  : null,
+              tooltip: null,
+            ),
+            (
+              icon: Icons.print_outlined,
+              label: l10n.actionPrint,
+              color: Colors.blue,
+              run: hasSavedRow && !isDraftRow
+                  ? () => InvoicePdfServices.generatePDF(context, _invoice!)
+                  : null,
+              tooltip: isDraftRow
+                  ? l10n.createInvoiceDraftPrintTooltip
+                  : l10n.createInvoicePrintTooltip,
+            ),
+            if (ref.watch(attachmentsEnabledProvider))
+              (
+                icon: Icons.attach_file,
+                label: _attachmentDrafts.isEmpty
+                    ? l10n.attachmentsTitle
+                    : '${l10n.attachmentsTitle} (${_attachmentDrafts.length})',
+                color: Colors.teal,
+                run: _openAttachmentsV2,
+                tooltip: _attachmentDrafts.isEmpty
+                    ? l10n.attachmentsNone
+                    : l10n.attachmentsSummary(
+                        _attachmentDrafts.where((d) => d.isPublic).length,
+                        _attachmentDrafts.where((d) => !d.isPublic).length),
               ),
-              const SizedBox(width: 12),
-              // Save buttons as one inflexible block (≤ half the bar) so the
-              // icon group above gets all the remaining width — separate
-              // Flexibles each reserved an equal share and left a gap.
-              ConstrainedBox(
-                constraints:
-                    BoxConstraints(maxWidth: constraints.maxWidth / 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+            (
+              icon: Icons.lock_outline,
+              label: l10n.invoiceDetailsPrivateNotesTitle,
+              color: Colors.indigo,
+              run: () => setState(() => _privateNotesOpen = !_privateNotesOpen),
+              tooltip: null,
+            ),
+          ];
+          final saveActions = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               // A quotation conversion links on create, so it can't be a
               // draft. Draft notes stay inert until finalized (_createInvoice).
               if ((!hasSavedRow || isDraftRow) &&
@@ -7855,25 +7948,31 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                   child: OutlinedButton.icon(
                     onPressed: !isLoading ? _saveDraft : null,
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 16),
+                      padding: compact
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10)
+                          : const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 16),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+                          borderRadius:
+                              BorderRadius.circular(AppBorderRadius.xsmall)),
                     ),
                     icon: const Icon(Icons.drafts_outlined),
                     label: Text(
-                      AppLocalizations.of(context)!.createInvoiceSaveDraftButton,
+                      AppLocalizations.of(context)!
+                          .createInvoiceSaveDraftButton,
                       overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      maxLines: compact ? 2 : 1,
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                SizedBox(width: compact ? 8 : 12),
               ],
               Flexible(
                 child: Tooltip(
-                  message: 'Shortcut: Ctrl+s',
+                  message: compact ? '' : 'Shortcut: Ctrl+s',
                   child: ElevatedButton.icon(
                     onPressed: invoiceItems.isNotEmpty && !isLoading
                         ? (!hasSavedRow
@@ -7886,10 +7985,14 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                       backgroundColor: Theme.of(context).primaryColor,
                       foregroundColor: Colors.white,
                       elevation: 0,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 22, vertical: 16),
+                      padding: compact
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10)
+                          : const EdgeInsets.symmetric(
+                              horizontal: 22, vertical: 16),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+                          borderRadius:
+                              BorderRadius.circular(AppBorderRadius.xsmall)),
                     ),
                     icon: isLoading
                         ? const SizedBox(
@@ -7907,23 +8010,97 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                       isLoading
                           ? 'Processing...'
                           : (!hasSavedRow
-                              ? (compact ? 'Create $invoiceType' : 'Create $invoiceType (Ctrl+S)')
+                              ? (compact
+                                  ? 'Create $invoiceType'
+                                  : 'Create $invoiceType (Ctrl+S)')
                               : isDraftRow
                                   ? (compact
-                                      ? AppLocalizations.of(context)!.createInvoiceFinalizeButton(_invoiceTypeLabel(invoiceType))
+                                      ? AppLocalizations.of(context)!
+                                          .createInvoiceFinalizeButton(
+                                              _invoiceTypeLabel(invoiceType))
                                       : '${AppLocalizations.of(context)!.createInvoiceFinalizeButton(_invoiceTypeLabel(invoiceType))} (Ctrl+S)')
-                                  : (compact ? 'Update $invoiceType' : 'Update $invoiceType (Ctrl+S)')),
+                                  : (compact
+                                      ? 'Update $invoiceType'
+                                      : 'Update $invoiceType (Ctrl+S)')),
                       overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      maxLines: compact ? 2 : 1,
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
               ),
-                  ],
+            ],
+          );
+          if (compact) {
+            return Row(
+              children: [
+                if (MediaQuery.viewInsetsOf(context).bottom > 0)
+                  IconButton(
+                    tooltip:
+                        MaterialLocalizations.of(context).closeButtonTooltip,
+                    icon: const Icon(Icons.keyboard_hide_outlined),
+                    onPressed: () =>
+                        FocusManager.instance.primaryFocus?.unfocus(),
+                  )
+                else
+                  Badge(
+                    isLabelVisible: hasNotes,
+                    smallSize: 8,
+                    child: PopupMenuButton<VoidCallback>(
+                      tooltip: l10n.invoiceMgmtMoreActionsTooltip,
+                      onSelected: (run) => run(),
+                      itemBuilder: (context) => [
+                        for (final action in actions)
+                          if (action.run != null)
+                            PopupMenuItem<VoidCallback>(
+                              value: action.run,
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(action.icon, size: 20),
+                                title: Text(action.label),
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Expanded(
+                    child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: saveActions,
+                )),
+              ],
+            );
+          }
+          final secondaryActions = Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              for (final action in actions)
+                Badge(
+                  isLabelVisible: action.icon == Icons.lock_outline && hasNotes,
+                  smallSize: 10,
+                  child: _buildActionButton(
+                    icon: action.icon,
+                    label: action.label,
+                    color: action.color,
+                    onPressed: action.run,
+                    tooltip: action.tooltip,
+                  ),
                 ),
+            ],
+          );
+          return Row(
+            children: [
+              const SizedBox(width: 60),
+              Expanded(child: secondaryActions),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+                child: saveActions,
               ),
-              SizedBox(width: bookend),
+              const SizedBox(width: 60),
             ],
           );
         },

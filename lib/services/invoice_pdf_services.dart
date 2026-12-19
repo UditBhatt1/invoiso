@@ -49,7 +49,7 @@ class InvoicePdfServices {
       }
     } catch (e) {
       if (context.mounted) {
-        if(kDebugMode) print(e);
+        if (kDebugMode) print(e);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error previewing PDF: $e')),
         );
@@ -71,8 +71,7 @@ class InvoicePdfServices {
 
   /// [notes]: credit / debit notes raised against [invoice], listed under
   /// the totals when non-empty.
-  static Future<void> showInvoiceDetails(
-      BuildContext context, Invoice invoice,
+  static Future<void> showInvoiceDetails(BuildContext context, Invoice invoice,
       {List<Invoice> notes = const [],
       void Function(Invoice note)? onVoidNote,
       Map<String, List<Refund>> refundsByNote = const {},
@@ -85,6 +84,8 @@ class InvoicePdfServices {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         title: Text(invoice.isDraft
             ? '${invoice.invoiceTitle ?? invoice.type} · ${AppLocalizations.of(context)!.invoiceDraftBadge}'
             : '${invoice.invoiceTitle ?? invoice.type} #${invoice.invoiceNumber ?? invoice.id}'),
@@ -102,20 +103,25 @@ class InvoicePdfServices {
               Text('Date: ${AppFormatters.formatShortDate(invoice.date)}'),
               if (invoice.originalInvoiceNumber != null)
                 Row(children: [
-                  Text(
-                      invoice.originalInvoiceType == 'Receipt'
-                          ? AppLocalizations.of(context)!
-                              .returnAgainstReceiptFull(invoice.originalInvoiceNumber!)
-                          : AppLocalizations.of(context)!
-                              .returnAgainstInvoiceFull(invoice.originalInvoiceNumber!),
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.primary,
-                          fontWeight: FontWeight.bold)),
+                  Expanded(
+                      child: Text(
+                          invoice.originalInvoiceType == 'Receipt'
+                              ? AppLocalizations.of(context)!
+                                  .returnAgainstReceiptFull(
+                                      invoice.originalInvoiceNumber!)
+                              : AppLocalizations.of(context)!
+                                  .returnAgainstInvoiceFull(
+                                      invoice.originalInvoiceNumber!),
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.bold))),
                   _copyButton(
                       context,
                       invoice.originalInvoiceNumber!,
-                      AppLocalizations.of(context)!.returnCopyInvoiceNumberTooltip,
-                      AppLocalizations.of(context)!.returnInvoiceNumberCopiedMessage),
+                      AppLocalizations.of(context)!
+                          .returnCopyInvoiceNumberTooltip,
+                      AppLocalizations.of(context)!
+                          .returnInvoiceNumberCopiedMessage),
                 ]),
               if (invoice.returnReason != null &&
                   invoice.returnReason!.isNotEmpty)
@@ -130,12 +136,16 @@ class InvoicePdfServices {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 8,
                           children: [
-                            Text(
-                                '${item.product.name} x${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt() : item.quantity}'),
-                            Text(
-                                '${invoice.currencySymbol} ${AmountFormat.money(item.total)}'),
+                            Expanded(
+                                child: Text(
+                                    '${item.product.name} x${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt() : item.quantity}')),
+                            Flexible(
+                                child: Text(
+                                    '${invoice.currencySymbol} ${AmountFormat.money(item.total)}',
+                                    textAlign: TextAlign.end)),
                           ],
                         ),
                         if (item.totalDiscount > 0)
@@ -152,22 +162,30 @@ class InvoicePdfServices {
                   )),
               const Divider(),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
                 children: [
-                  const Text('Subtotal:',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  Text(
-                      '${invoice.currencySymbol} ${AmountFormat.money(invoice.totalDiscount > 0 ? invoice.grossSubtotal : invoice.subtotal)}'),
+                  Expanded(
+                      child: const Text('Subtotal:',
+                          style: TextStyle(fontWeight: FontWeight.bold))),
+                  Flexible(
+                      child: Text(
+                          '${invoice.currencySymbol} ${AmountFormat.money(invoice.totalDiscount > 0 ? invoice.grossSubtotal : invoice.subtotal)}',
+                          textAlign: TextAlign.end)),
                 ],
               ),
               if (invoice.totalDiscount > 0)
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
                   children: [
-                    const Text('Discount:',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    Text(
-                        '-${invoice.currencySymbol} ${AmountFormat.money(invoice.taxableDiscount)}'),
+                    Expanded(
+                        child: const Text('Discount:',
+                            style: TextStyle(fontWeight: FontWeight.bold))),
+                    Flexible(
+                        child: Text(
+                            '-${invoice.currencySymbol} ${AmountFormat.money(invoice.taxableDiscount)}',
+                            textAlign: TextAlign.end)),
                   ],
                 ),
               // Taxed charges are part of the taxable value → before tax.
@@ -175,12 +193,16 @@ class InvoicePdfServices {
                 if (invoice.chargeTaxableValue(c) case final v?)
                   _chargeRow(invoice, c.label, v),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
                 children: [
-                  Text(_taxLabel(invoice),
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Text(
-                      '${invoice.currencySymbol} ${AmountFormat.money(invoice.tax)}'),
+                  Expanded(
+                      child: Text(_taxLabel(invoice),
+                          style: const TextStyle(fontWeight: FontWeight.bold))),
+                  Flexible(
+                      child: Text(
+                          '${invoice.currencySymbol} ${AmountFormat.money(invoice.tax)}',
+                          textAlign: TextAlign.end)),
                 ],
               ),
               for (final c in invoice.additionalCosts)
@@ -188,25 +210,35 @@ class InvoicePdfServices {
                   _chargeRow(invoice, c.label, c.amount),
               if (invoice.invoiceDiscountAmount > 0)
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
                   children: [
-                    Text(
-                        invoice.invoiceDiscountType == InvoiceDiscountType.percent
-                            ? 'Extra Discount (${invoice.invoiceDiscountValue.toStringAsFixed(1)}%):'
-                            : 'Extra Discount:',
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Text(
-                        '-${invoice.currencySymbol} ${AmountFormat.money(invoice.invoiceDiscountAmount)}'),
+                    Expanded(
+                        child: Text(
+                            invoice.invoiceDiscountType ==
+                                    InvoiceDiscountType.percent
+                                ? 'Extra Discount (${invoice.invoiceDiscountValue.toStringAsFixed(1)}%):'
+                                : 'Extra Discount:',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold))),
+                    Flexible(
+                        child: Text(
+                            '-${invoice.currencySymbol} ${AmountFormat.money(invoice.invoiceDiscountAmount)}',
+                            textAlign: TextAlign.end)),
                   ],
                 ),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
                 children: [
-                  const Text('Total:',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  Text(
-                      '${invoice.currencySymbol} ${AmountFormat.money(invoice.total)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Expanded(
+                      child: const Text('Total:',
+                          style: TextStyle(fontWeight: FontWeight.bold))),
+                  Flexible(
+                      child: Text(
+                          '${invoice.currencySymbol} ${AmountFormat.money(invoice.total)}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                          textAlign: TextAlign.end)),
                 ],
               ),
               if (notes.isNotEmpty) ...[
@@ -228,7 +260,8 @@ class InvoicePdfServices {
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                    color:
+                        Theme.of(context).colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Column(
@@ -237,10 +270,12 @@ class InvoicePdfServices {
                       Row(children: [
                         const Icon(Icons.lock_outline, size: 16),
                         const SizedBox(width: 6),
-                        Text(
-                            AppLocalizations.of(context)!
-                                .invoiceDetailsPrivateNotesTitle,
-                            style: const TextStyle(fontWeight: FontWeight.bold)),
+                        Flexible(
+                            child: Text(
+                                AppLocalizations.of(context)!
+                                    .invoiceDetailsPrivateNotesTitle,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold))),
                       ]),
                       const SizedBox(height: 4),
                       Text(invoice.privateNotes!),
@@ -280,93 +315,105 @@ class InvoicePdfServices {
     final isCredit = note.type == 'Credit Note';
     final details = [
       AppFormatters.formatShortDate(note.date),
-      if (note.returnReason != null) returnReasonLabel(l10n, note.returnReason!),
+      if (note.returnReason != null)
+        returnReasonLabel(l10n, note.returnReason!),
       if (isCredit && note.creditSettlement != null)
         creditSettlementLabel(l10n, note.creditSettlement!),
     ].join(' · ');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Text(
-                      '${isCredit ? l10n.docTypeCreditNote : l10n.docTypeDebitNote} #${note.invoiceNumber ?? note.id}'),
-                  _copyButton(context, note.invoiceNumber ?? note.id,
-                      l10n.returnCopyNoteNumberTooltip,
-                      l10n.returnNoteNumberCopiedMessage),
-                ]),
-                Text(details,
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
-              ],
-            ),
-          ),
-          Text(
-              '${isCredit ? '−' : '+'}${note.currencySymbol} ${AmountFormat.money(note.total)}',
-              style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: isCredit ? Colors.brown : Colors.indigo)),
-          // The note's own PDF — the only way to get it when the Credit /
-          // Debit Notes tabs are hidden (returns toggle off).
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-            tooltip: l10n.returnNotePdfTooltip,
-            onSelected: (a) {
-              switch (a) {
-                case 'preview':
-                  previewPDF(context, note);
-                case 'download':
-                  PDFService.downloadPDF(context, note);
-                case 'print':
-                  generatePDF(context, note);
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'preview', child: Text(l10n.actionPdfPreview)),
-              PopupMenuItem(value: 'download', child: Text(l10n.actionDownloadPdf)),
-              PopupMenuItem(value: 'print', child: Text(l10n.actionPrint)),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Expanded(
+                    child: Text(
+                        '${isCredit ? l10n.docTypeCreditNote : l10n.docTypeDebitNote} #${note.invoiceNumber ?? note.id}')),
+                _copyButton(
+                    context,
+                    note.invoiceNumber ?? note.id,
+                    l10n.returnCopyNoteNumberTooltip,
+                    l10n.returnNoteNumberCopiedMessage),
+              ]),
+              Text(details,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ],
           ),
-          // Refund voucher PDF — same preview / download / print as the note
-          // PDF; with several refunds each gets a header row.
-          if (onVoucherAction != null && refunds.isNotEmpty)
-            PopupMenuButton<(Refund, String)>(
-              icon: const Icon(Icons.receipt_long_outlined, size: 18),
-              tooltip: l10n.returnPrintVoucher,
-              onSelected: (v) => onVoucherAction(note, v.$1, v.$2),
-              itemBuilder: (_) => [
-                for (final r in refunds) ...[
-                  if (refunds.length > 1)
-                    PopupMenuItem(
-                      enabled: false,
-                      child: Text(
-                          '${r.receiptNumber}  ·  ${note.currencySymbol}${AmountFormat.money(r.amount)}'),
-                    ),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                  '${isCredit ? '−' : '+'}${note.currencySymbol} ${AmountFormat.money(note.total)}',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isCredit ? Colors.brown : Colors.indigo)),
+              // The note's own PDF — the only way to get it when the Credit /
+              // Debit Notes tabs are hidden (returns toggle off).
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                tooltip: l10n.returnNotePdfTooltip,
+                onSelected: (a) {
+                  switch (a) {
+                    case 'preview':
+                      previewPDF(context, note);
+                    case 'download':
+                      PDFService.downloadPDF(context, note);
+                    case 'print':
+                      generatePDF(context, note);
+                  }
+                },
+                itemBuilder: (_) => [
                   PopupMenuItem(
-                      value: (r, 'preview'), child: Text(l10n.actionPdfPreview)),
+                      value: 'preview', child: Text(l10n.actionPdfPreview)),
                   PopupMenuItem(
-                      value: (r, 'download'),
-                      child: Text(l10n.actionDownloadPdf)),
-                  PopupMenuItem(
-                      value: (r, 'print'), child: Text(l10n.actionPrint)),
+                      value: 'download', child: Text(l10n.actionDownloadPdf)),
+                  PopupMenuItem(value: 'print', child: Text(l10n.actionPrint)),
                 ],
-              ],
-            ),
-          if (isCredit && onVoidNote != null)
-            IconButton(
-              icon: const Icon(Icons.block_outlined, size: 18, color: Colors.red),
-              tooltip: l10n.returnVoidNoteTooltip,
-              visualDensity: VisualDensity.compact,
-              onPressed: () {
-                Navigator.of(context).pop();
-                onVoidNote(note);
-              },
-            ),
+              ),
+              // Refund voucher PDF — same preview / download / print as the note
+              // PDF; with several refunds each gets a header row.
+              if (onVoucherAction != null && refunds.isNotEmpty)
+                PopupMenuButton<(Refund, String)>(
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  tooltip: l10n.returnPrintVoucher,
+                  onSelected: (v) => onVoucherAction(note, v.$1, v.$2),
+                  itemBuilder: (_) => [
+                    for (final r in refunds) ...[
+                      if (refunds.length > 1)
+                        PopupMenuItem(
+                          enabled: false,
+                          child: Text(
+                              '${r.receiptNumber}  ·  ${note.currencySymbol}${AmountFormat.money(r.amount)}'),
+                        ),
+                      PopupMenuItem(
+                          value: (r, 'preview'),
+                          child: Text(l10n.actionPdfPreview)),
+                      PopupMenuItem(
+                          value: (r, 'download'),
+                          child: Text(l10n.actionDownloadPdf)),
+                      PopupMenuItem(
+                          value: (r, 'print'), child: Text(l10n.actionPrint)),
+                    ],
+                  ],
+                ),
+              if (isCredit && onVoidNote != null)
+                IconButton(
+                  icon: const Icon(Icons.block_outlined,
+                      size: 18, color: Colors.red),
+                  tooltip: l10n.returnVoidNoteTooltip,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    onVoidNote(note);
+                  },
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -388,13 +435,18 @@ class InvoicePdfServices {
   }
 
   static Widget _chargeRow(Invoice invoice, String label, double amount) => Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
         children: [
-          Text('${label.isEmpty ? 'Extra Cost' : label}:',
-              style: const TextStyle(fontWeight: FontWeight.bold)),
-          Text(amount < 0
-              ? '-${invoice.currencySymbol} ${AmountFormat.money(-amount)}'
-              : '${invoice.currencySymbol} ${AmountFormat.money(amount)}'),
+          Expanded(
+              child: Text('${label.isEmpty ? 'Extra Cost' : label}:',
+                  style: const TextStyle(fontWeight: FontWeight.bold))),
+          Flexible(
+              child: Text(
+                  amount < 0
+                      ? '-${invoice.currencySymbol} ${AmountFormat.money(-amount)}'
+                      : '${invoice.currencySymbol} ${AmountFormat.money(amount)}',
+                  textAlign: TextAlign.end)),
         ],
       );
 
@@ -413,7 +465,8 @@ class InvoicePdfServices {
   /// types, unchanged from before. Other queries (e.g. "recent invoices")
   /// rely on `id` sorting as a single monotonic sequence, so this must never
   /// be scoped by type.
-  static Future<String> generateNextId() => BackendServices.invoices.generateNextId();
+  static Future<String> generateNextId() =>
+      BackendServices.invoices.generateNextId();
 
   /// Generates the next **display** number for [type] ('Invoice' |
   /// 'Quotation' | 'Receipt') — each type has its own independent sequence.

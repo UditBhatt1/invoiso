@@ -123,7 +123,12 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
           children: [
             Icon(Icons.filter_list, size: 18, color: scheme.onSurfaceVariant),
             const SizedBox(width: 8),
-            Text(filterLabel, style: const TextStyle(fontWeight: FontWeight.w500)),
+            Flexible(
+              child: Text(filterLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w500)),
+            ),
             const SizedBox(width: 4),
             Icon(Icons.expand_more, size: 18, color: scheme.onSurfaceVariant),
           ],
@@ -181,7 +186,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                       children: [
                         Row(children: [Expanded(child: title), website]),
                         const SizedBox(height: 14),
-                        Row(children: [Expanded(child: search), const SizedBox(width: 10), filter]),
+                        search,
+                        const SizedBox(height: 8),
+                        Align(alignment: Alignment.centerLeft, child: filter),
                       ],
                     ),
             ),

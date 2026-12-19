@@ -33,6 +33,7 @@ import 'package:invoiso/models/purchase_bill.dart';
 import '../common/supported_currencies.dart';
 import 'package:invoiso/utils/formatters.dart';
 import 'package:invoiso/widgets/apply_payment_dialog.dart' show paymentMethodLabel;
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 
 // ─── Date preset enum ─────────────────────────────────────────────────────────
 
@@ -72,6 +73,7 @@ class ReportsScreen extends ConsumerStatefulWidget {
 
 class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   int _selectedIndex = 0;
+  final _invoiceStatusTabKey = GlobalKey();
   // Purchase price restricted to admins: hide cost, profit and stock value.
   bool _hideCost = false;
   // Daily Report net Cash / UPI-Bank columns: exchange feature on, admins only.
@@ -1080,25 +1082,185 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             ),
         ],
       ),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildSidebar(primary),
-          VerticalDivider(
-              width: 1,
-              thickness: 1,
-              color: Theme.of(context).colorScheme.outlineVariant),
-          Expanded(
-            child: Container(
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Theme.of(context).scaffoldBackgroundColor
-                  : Theme.of(context).colorScheme.surfaceContainer,
-              child: isCurrentTabLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _buildContent(),
-            ),
-          ),
-        ],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 760;
+          final content = Container(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).scaffoldBackgroundColor
+                : Theme.of(context).colorScheme.surfaceContainer,
+            child: isCurrentTabLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _buildContent(),
+          );
+          if (compact) {
+            return Column(
+              children: [
+                _buildCompactNavigation(),
+                _buildCompactFilters(),
+                Expanded(child: content),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildSidebar(primary),
+              VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: Theme.of(context).colorScheme.outlineVariant),
+              Expanded(child: content),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCompactNavigation() {
+    final showPurchases = _showPurchases;
+    final indices = [
+      for (final index in const [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 8, 9])
+        if ((!_hideCost || index != 8) && (index != 9 || showPurchases)) index,
+    ];
+    return SizedBox(
+      height: 58,
+      child: SingleChildScrollView(
+        key: const ValueKey('reports-section-tabs'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final index in indices)
+              ChoiceChip(
+                key: index == 6 ? _invoiceStatusTabKey : ValueKey(index),
+                visualDensity: VisualDensity.compact,
+                label: Text(_navLabel(index), maxLines: 1),
+                avatar: Icon(_navIcons[index].$1, size: 16),
+                selected: _selectedIndex == index,
+                onSelected: (_) {
+                  if (_selectedIndex == index) return;
+                  setState(() => _selectedIndex = index);
+                  if (!_loadedTabs.contains(index) && _tabLoading[index] != true) {
+                    _loadTab(index);
+                  }
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactFilters() {
+    final l10n = AppLocalizations.of(context)!;
+    final showCurrency = _selectedIndex != 8 && _selectedIndex != 9 && !_isGstr1Section;
+    final showPeriod = _selectedIndex != 6 &&
+        _selectedIndex != 7 &&
+        _selectedIndex != 8 &&
+        _selectedIndex != 10 &&
+        !(_selectedIndex == 9 && _purchaseSection == 1) &&
+        !_isGstr1Section;
+    if (!showCurrency && !showPeriod && !_isGstr1Section) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const spacing = 12.0;
+          final width = showCurrency && showPeriod
+              ? (constraints.maxWidth - spacing) / 2
+              : constraints.maxWidth;
+          final fieldWidth = width.clamp(0.0, 220.0);
+          return Wrap(
+            spacing: spacing,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (_isGstr1Section)
+                Text(l10n.reportsGstr1PanelNote,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              if (showCurrency)
+                SizedBox(
+                  width: fieldWidth,
+                  child: _compactDropdown(
+                    label: l10n.reportsCurrencySectionLabel,
+                    value: _currencyScope,
+                    options: {
+                      _CurrencyScope.selected: _currencyName,
+                      _CurrencyScope.all: l10n.reportsAllCurrenciesLabel,
+                    },
+                    onChanged: _onCurrencyScopeChange,
+                  ),
+                ),
+              if (showPeriod)
+                SizedBox(
+                  width: fieldWidth,
+                  child: _compactDropdown(
+                    label: l10n.reportsPeriodSectionLabel,
+                    value: _preset,
+                    options: {
+                      for (final preset in _DatePreset.values)
+                        preset: _presetLabel(preset),
+                    },
+                    onChanged: (preset) {
+                      if (preset == _DatePreset.custom) {
+                        _pickCustomRange();
+                      } else {
+                        _onPeriodChange(preset);
+                      }
+                    },
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _compactDropdown<T>({
+    required String label,
+    required T value,
+    required Map<T, String> options,
+    required ValueChanged<T> onChanged,
+  }) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: label,
+        isDense: true,
+        border: const OutlineInputBorder(),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isDense: true,
+          isExpanded: true,
+          items: [
+            for (final option in options.entries)
+              DropdownMenuItem(
+                value: option.key,
+                child: Text(option.value, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (value) {
+            if (value != null) onChanged(value);
+          },
+        ),
       ),
     );
   }
@@ -1107,8 +1269,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     return Container(
       width: 192,
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: ListView(
+        primary: false,
         children: [
           const SizedBox(height: 8),
           // ── Nav items ──
@@ -1169,31 +1331,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                       letterSpacing: 0.8)),
             ),
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final p in _DatePreset.values) _periodItem(p, primary),
-                    if (_preset == _DatePreset.custom &&
-                        _customFrom != null &&
-                        _customTo != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(40, 2, 16, 8),
-                        child: Text(
-                          '${_formatDate(_customFrom!)} –\n${_formatDate(_customTo!)}',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                              height: 1.5),
-                        ),
-                      ),
-                  ],
+            for (final p in _DatePreset.values) _periodItem(p, primary),
+            if (_preset == _DatePreset.custom &&
+                _customFrom != null &&
+                _customTo != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(40, 2, 16, 8),
+                child: Text(
+                  '${_formatDate(_customFrom!)} –\n${_formatDate(_customTo!)}',
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurfaceVariant,
+                      height: 1.5),
                 ),
               ),
-            ),
           ],
         ],
       ),
@@ -1416,6 +1569,108 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     );
   }
 
+  // Wider views reserve 192 logical pixels for the report sidebar.
+  bool get _compactReportRows => MediaQuery.sizeOf(context).width < 1000;
+
+  Widget _reportCardGrid(List<Widget> cards, {required int wideColumns}) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = constraints.maxWidth < 540 ? 2 : wideColumns;
+      return Column(
+        spacing: 12,
+        children: [
+          for (var i = 0; i < cards.length; i += columns)
+            IntrinsicHeight(
+              child: Row(
+                spacing: 12,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final card in cards.skip(i).take(columns))
+                    Expanded(child: card),
+                  for (var j = cards.length - i; j < columns; j++)
+                    const Spacer(),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  Widget _reportRecord(
+    String? title,
+    List<(String, String)> fields, {
+    String? subtitle,
+    VoidCallback? onTap,
+    bool highlighted = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: highlighted ? scheme.surfaceContainerHighest : null,
+          border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            if (title != null)
+              Row(
+              children: [
+                Expanded(child: Text(title,
+                    style: const TextStyle(fontWeight: FontWeight.w700))),
+                if (onTap != null)
+                  Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+              ],
+            ),
+            if (subtitle != null)
+              Text(subtitle, style: TextStyle(color: scheme.onSurfaceVariant)),
+            for (final (label, value) in fields)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(label,
+                        style: TextStyle(color: scheme.onSurfaceVariant)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(value, textAlign: TextAlign.end),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _expandableReportRecord(
+    String title,
+    String summary,
+    List<(String, String)> fields, {
+    List<Widget> related = const [],
+    Key? key,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final shape = Border(top: BorderSide(color: scheme.outlineVariant));
+    return ExpansionTile(
+      key: key,
+      tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      shape: shape,
+      collapsedShape: shape,
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(summary, style: TextStyle(color: scheme.onSurfaceVariant)),
+      children: [
+        _reportRecord(null, fields, highlighted: true),
+        ...related,
+      ],
+    );
+  }
+
   Widget _buildReportPagination({
     required int currentPage,
     required int pageSize,
@@ -1438,6 +1693,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       ),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
+        spacing: 10,
+        runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Row(
@@ -1458,13 +1715,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   if (n != null) onSizeChange(n);
                 },
               ),
-              const SizedBox(width: 16),
-              Text(l10n.reportsShowingRangeLabel(start, end, total),
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurface,
-                      fontSize: 13)),
             ],
           ),
+          Text(l10n.reportsShowingRangeLabel(total == 0 ? 0 : start, end, total),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface,
+                fontSize: 13,
+              )),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1566,73 +1823,72 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // KPI cards
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Column(
-                  children: [
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsTotalBilledLabel,
-                                  _money(_kpi.billed),
-                                  Theme.of(context).primaryColor,
-                                  Icons.receipt_long)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsTotalCollectedLabel,
-                                  _money(_kpi.collected),
-                                  const Color(0xFF16A34A),
-                                  Icons.check_circle_outline)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.dashboardOutstandingLabel,
-                                  _money(_kpi.outstanding),
-                                  const Color(0xFFDC2626),
-                                  Icons.schedule)),
-                        ],
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final columns = constraints.maxWidth < 540 ? 2 : 3;
+                    final cards = [
+                      _kpiCard(
+                        l10n.reportsTotalBilledLabel,
+                        _money(_kpi.billed),
+                        Theme.of(context).primaryColor,
+                        Icons.receipt_long,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsAvgInvoiceValueLabel,
-                                  _money(_kpi.avgInvoiceValue),
-                                  const Color(0xFF7C3AED),
-                                  Icons.trending_up)),
-                          if (!_hideCost) ...[
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsTotalProfitLabel,
-                                  _money(_kpi.profit),
-                                  _kpi.profit < 0
-                                      ? const Color(0xFFDC2626)
-                                      : const Color(0xFF16A34A),
-                                  Icons.savings_outlined)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsRealizedProfitLabel,
-                                  _money(_kpi.realizedProfit),
-                                  _kpi.realizedProfit < 0
-                                      ? const Color(0xFFDC2626)
-                                      : const Color(0xFF16A34A),
-                                  Icons.payments_outlined)),
-                          ],
-                        ],
+                      _kpiCard(
+                        l10n.reportsTotalCollectedLabel,
+                        _money(_kpi.collected),
+                        const Color(0xFF16A34A),
+                        Icons.check_circle_outline,
                       ),
-                    ),
-                  ],
+                      _kpiCard(
+                        l10n.dashboardOutstandingLabel,
+                        _money(_kpi.outstanding),
+                        const Color(0xFFDC2626),
+                        Icons.schedule,
+                      ),
+                      _kpiCard(
+                        l10n.reportsAvgInvoiceValueLabel,
+                        _money(_kpi.avgInvoiceValue),
+                        const Color(0xFF7C3AED),
+                        Icons.trending_up,
+                      ),
+                      if (!_hideCost) ...[
+                        _kpiCard(
+                          l10n.reportsTotalProfitLabel,
+                          _money(_kpi.profit),
+                          _kpi.profit < 0
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF16A34A),
+                          Icons.savings_outlined,
+                        ),
+                        _kpiCard(
+                          l10n.reportsRealizedProfitLabel,
+                          _money(_kpi.realizedProfit),
+                          _kpi.realizedProfit < 0
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF16A34A),
+                          Icons.payments_outlined,
+                        ),
+                      ],
+                    ];
+                    return Column(
+                      spacing: 12,
+                      children: [
+                        for (var start = 0; start < cards.length; start += columns)
+                          IntrinsicHeight(
+                            child: Row(
+                              spacing: 12,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final card in cards.skip(start).take(columns))
+                                  Expanded(child: card),
+                              ],
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
               if (!_hideCost && _missingCostItemCount > 0)
@@ -1648,14 +1904,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   children: [
                     _cardTitle(
                       l10n.reportsMonthlyRevenueTrendTitle,
-                      trailing: _hideCost ? null : Row(
-                        mainAxisSize: MainAxisSize.min,
+                      trailing: _hideCost ? null : Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
                         children: [
                           _exportBtn(l10n.reportsExportCsvLabel, () async {
                             final csv = ReportService.exportTrendCsv(_trend);
                             await _saveCsv(csv, 'revenue_report_$ts.csv');
                           }),
-                          const SizedBox(width: 4),
                           _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
                               () async {
                             final (from, to) = _range;
@@ -1688,20 +1944,23 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     else
                       SizedBox(
                         height: 240,
-                        child: _buildBarChart(),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) =>
+                              _buildBarChart(constraints.maxWidth),
+                        ),
                       ),
                     if (_trend.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 16,
+                        runSpacing: 8,
                         children: [
                           _legend(
                               const Color(0xFF3B82F6), l10n.reportsBilledLabel),
-                          const SizedBox(width: 24),
                           _legend(const Color(0xFF22C55E),
                               l10n.dashboardCollectedLabel),
                           if (!_hideCost) ...[
-                          const SizedBox(width: 24),
                           _legend(
                               const Color(0xFF7C3AED), l10n.reportsProfitLabel),
                           ],
@@ -1723,9 +1982,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                         padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
                         child: _cardTitle(l10n.reportsMonthlyBreakdownTitle),
                       ),
-                      _revenueTableHeader(),
-                      ..._trend.map(_revenueRow),
-                      _revenueTotalsRow(),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final stacked =
+                              constraints.maxWidth < (_hideCost ? 560 : 780);
+                          return Column(
+                            children: [
+                              if (!stacked) _revenueTableHeader(),
+                              for (final point in _trend)
+                                _revenueRow(point, stacked: stacked),
+                              _revenueTotalsRow(stacked: stacked),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -1783,7 +2053,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     Theme.of(context).colorScheme.onSurfaceVariant)),
       );
 
-  Widget _revenueRow(MonthlyPoint p) {
+  Widget _revenueRow(MonthlyPoint p, {required bool stacked}) {
+    if (stacked) {
+      final l10n = AppLocalizations.of(context)!;
+      return _expandableReportRecord(
+        _formatMonthKey(p.month),
+        '${l10n.reportsBilledLabel} · ${_money(p.billed)}',
+        _revenueFields(p.invoiceCount, p.collected, p.outstanding, p.cogs,
+            p.profit, p.marginPercent),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
           border: Border(
@@ -1804,20 +2083,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           _revenueCell(_money(p.collected)),
           _revenueCell(_money(p.outstanding)),
           if (!_hideCost) ...[
-          _revenueCell(_money(p.cogs)),
-          _revenueCell(_money(p.profit),
-              color: p.profit < 0
-                  ? const Color(0xFFDC2626)
-                  : const Color(0xFF16A34A),
-              weight: FontWeight.w600),
-          _revenueCell('${p.marginPercent.toStringAsFixed(0)}%', flex: 1),
+            _revenueCell(_money(p.cogs)),
+            _revenueCell(_money(p.profit),
+                color: p.profit < 0
+                    ? const Color(0xFFDC2626)
+                    : const Color(0xFF16A34A),
+                weight: FontWeight.w600),
+            _revenueCell('${p.marginPercent.toStringAsFixed(0)}%', flex: 1),
           ],
         ],
       ),
     );
   }
 
-  Widget _revenueTotalsRow() {
+  Widget _revenueTotalsRow({required bool stacked}) {
     final l10n = AppLocalizations.of(context)!;
     final invoices = _trend.fold<int>(0, (a, p) => a + p.invoiceCount);
     final billed = _trend.fold<double>(0, (a, p) => a + p.billed);
@@ -1827,6 +2106,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final profit = _trend.fold<double>(0, (a, p) => a + p.profit);
     final net = _trend.fold<double>(0, (a, p) => a + p.netSales);
     final margin = net == 0 ? 0.0 : (profit / net) * 100;
+    if (stacked) {
+      return _expandableReportRecord(
+        l10n.reportsTotalRowLabel,
+        '${l10n.reportsBilledLabel} · ${_money(billed)}',
+        _revenueFields(invoices, collected, outstanding, cogs, profit, margin),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -1848,18 +2134,33 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           _revenueCell(_money(collected), weight: FontWeight.w700),
           _revenueCell(_money(outstanding), weight: FontWeight.w700),
           if (!_hideCost) ...[
-          _revenueCell(_money(cogs), weight: FontWeight.w700),
-          _revenueCell(_money(profit),
-              weight: FontWeight.w700,
-              color: profit < 0
-                  ? const Color(0xFFDC2626)
-                  : const Color(0xFF16A34A)),
-          _revenueCell('${margin.toStringAsFixed(0)}%',
-              flex: 1, weight: FontWeight.w700),
+            _revenueCell(_money(cogs), weight: FontWeight.w700),
+            _revenueCell(_money(profit),
+                weight: FontWeight.w700,
+                color: profit < 0
+                    ? const Color(0xFFDC2626)
+                    : const Color(0xFF16A34A)),
+            _revenueCell('${margin.toStringAsFixed(0)}%',
+                flex: 1, weight: FontWeight.w700),
           ],
         ],
       ),
     );
+  }
+
+  List<(String, String)> _revenueFields(int invoices, double collected,
+      double outstanding, double cogs, double profit, double margin) {
+    final l10n = AppLocalizations.of(context)!;
+    return [
+      (l10n.navInvoices, _fmtInt.format(invoices)),
+      (l10n.dashboardCollectedLabel, _money(collected)),
+      (l10n.dashboardOutstandingLabel, _money(outstanding)),
+      if (!_hideCost) ...[
+        (l10n.reportsCogsColumnLabel, _money(cogs)),
+        (l10n.reportsProfitLabel, _money(profit)),
+        (l10n.reportsMarginColumnLabel, '${margin.toStringAsFixed(0)}%'),
+      ],
+    ];
   }
 
   String _formatMonthKey(String key) {
@@ -1892,7 +2193,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     return _fmtInt.format(v);
   }
 
-  Widget _buildBarChart() {
+  Widget _buildBarChart(double width) {
+    final groupWidth = (width - 56) / _trend.length;
+    final barWidth = ((groupWidth - 6) / (_hideCost ? 2 : 3)).clamp(1.0, 8.0);
+    final labelStep = (56 / groupWidth).ceil().clamp(1, _trend.length);
     final maxY = _trend
             .map((p) => [p.billed, p.collected, if (!_hideCost) p.profit]
                 .reduce((a, b) => a > b ? a : b))
@@ -1906,25 +2210,25 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final groups = _trend.asMap().entries.map((e) {
       return BarChartGroupData(
         x: e.key,
-        barsSpace: 4,
+        barsSpace: 3,
         barRods: [
           BarChartRodData(
             toY: e.value.billed,
             color: const Color(0xFF3B82F6),
-            width: 8,
+            width: barWidth,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
           ),
           BarChartRodData(
             toY: e.value.collected,
             color: const Color(0xFF22C55E),
-            width: 8,
+            width: barWidth,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
           ),
           if (!_hideCost)
           BarChartRodData(
             toY: e.value.profit,
             color: const Color(0xFF7C3AED),
-            width: 8,
+            width: barWidth,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
           ),
         ],
@@ -1970,7 +2274,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               showTitles: true,
               getTitlesWidget: (value, _) {
                 final idx = value.toInt();
-                if (idx < 0 || idx >= _trend.length) {
+                if (idx < 0 || idx >= _trend.length || idx % labelStep != 0) {
                   return const SizedBox.shrink();
                 }
                 final m = _trend[idx].month;
@@ -1998,9 +2302,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           touchTooltipData: BarTouchTooltipData(
             getTooltipItem: (group, groupIndex, rod, rodIndex) {
               final l10n = AppLocalizations.of(context)!;
-              final label = rodIndex == 0
-                  ? l10n.reportsBilledLabel
-                  : l10n.dashboardCollectedLabel;
+              final label = switch (rodIndex) {
+                0 => l10n.reportsBilledLabel,
+                1 => l10n.dashboardCollectedLabel,
+                _ => l10n.reportsProfitLabel,
+              };
               return BarTooltipItem(
                 '$label\n${_money(rod.toY)}',
                 const TextStyle(color: Colors.white, fontSize: 12),
@@ -2028,28 +2334,33 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: SegmentedButton<int>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                        value: 0,
-                        icon: const Icon(Icons.donut_large, size: 16),
-                        label: Text(l10n.reportsPaymentStatusTab)),
-                    ButtonSegment(
-                        value: 1,
-                        icon: const Icon(Icons.people_outline, size: 16),
-                        label: Text(l10n.reportsAgingSummaryTab)),
-                    ButtonSegment(
-                        value: 2,
-                        icon: const Icon(Icons.receipt_long_outlined, size: 16),
-                        label: Text(l10n.reportsAgedInvoicesTab)),
-                  ],
-                  selected: {_arSection},
-                  onSelectionChanged: (s) {
-                    if (!mounted) return;
-                    setState(() => _arSection = s.first);
-                    _loadArSection();
-                  },
+                child: SingleChildScrollView(
+                  key: const ValueKey('reports-receivables-tabs'),
+                  scrollDirection: Axis.horizontal,
+                  child: SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                          value: 0,
+                          icon: const Icon(Icons.donut_large, size: 16),
+                          label: Text(l10n.reportsPaymentStatusTab)),
+                      ButtonSegment(
+                          value: 1,
+                          icon: const Icon(Icons.people_outline, size: 16),
+                          label: Text(l10n.reportsAgingSummaryTab)),
+                      ButtonSegment(
+                          value: 2,
+                          icon:
+                              const Icon(Icons.receipt_long_outlined, size: 16),
+                          label: Text(l10n.reportsAgedInvoicesTab)),
+                    ],
+                    selected: {_arSection},
+                    onSelectionChanged: (s) {
+                      if (!mounted) return;
+                      setState(() => _arSection = s.first);
+                      _loadArSection();
+                    },
+                  ),
                 ),
               ),
               if (_arSection != 0 && !_agedLoaded)
@@ -2059,61 +2370,67 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 ),
               // Donut chart + legend row
               if (_arSection == 0)
-              _sectionCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _cardTitle(l10n.reportsPaymentStatusBreakdownTitle),
-                    const SizedBox(height: 20),
-                    if (_status.total == 0)
-                      _emptyState(l10n.reportsNoInvoicesInPeriodMessage)
-                    else
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: 200,
-                            height: 200,
-                            child: _buildDonut(),
-                          ),
-                          const SizedBox(width: 32),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _statusLegendRow(
-                                  const Color(0xFF22C55E),
-                                  l10n.paymentStatusPaid,
-                                  _status.paid,
-                                  _status.total),
-                              const SizedBox(height: 12),
-                              _statusLegendRow(
-                                  const Color(0xFFF59E0B),
-                                  l10n.paymentStatusPartial,
-                                  _status.partial,
-                                  _status.total),
-                              const SizedBox(height: 12),
-                              _statusLegendRow(
-                                  const Color(0xFFEF4444),
-                                  l10n.paymentStatusUnpaid,
-                                  _status.unpaid,
-                                  _status.total),
-                              const SizedBox(height: 16),
-                              Text(
-                                l10n.reportsTotalInvoicesCountLabel(
+                _sectionCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _cardTitle(l10n.reportsPaymentStatusBreakdownTitle),
+                      const SizedBox(height: 20),
+                      if (_status.total == 0)
+                        _emptyState(l10n.reportsNoInvoicesInPeriodMessage)
+                      else
+                        Flex(
+                          direction: _compactReportRows
+                              ? Axis.vertical
+                              : Axis.horizontal,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: 200,
+                              height: 200,
+                              child: _buildDonut(),
+                            ),
+                            if (_compactReportRows)
+                              const SizedBox(height: 20)
+                            else
+                              const SizedBox(width: 32),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _statusLegendRow(
+                                    const Color(0xFF22C55E),
+                                    l10n.paymentStatusPaid,
+                                    _status.paid,
                                     _status.total),
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                  ],
+                                const SizedBox(height: 12),
+                                _statusLegendRow(
+                                    const Color(0xFFF59E0B),
+                                    l10n.paymentStatusPartial,
+                                    _status.partial,
+                                    _status.total),
+                                const SizedBox(height: 12),
+                                _statusLegendRow(
+                                    const Color(0xFFEF4444),
+                                    l10n.paymentStatusUnpaid,
+                                    _status.unpaid,
+                                    _status.total),
+                                const SizedBox(height: 16),
+                                Text(
+                                  l10n.reportsTotalInvoicesCountLabel(
+                                      _status.total),
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
-              ),
 
               // A/R aging summary by customer
               if (_arSection == 1 && _agedLoaded)
@@ -2126,17 +2443,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                         padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
                         child: _cardTitle(
                           l10n.reportsArAgingSummaryTitle,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          trailing: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
                             children: [
                               _exportBtn(l10n.reportsExportCsvLabel, () async {
                                 final csv = ReportService
                                     .exportAgedReceivableSummaryCsv(
                                         _agedSummary);
-                                await _saveCsv(
-                                    csv, 'ar_aging_summary_$ts.csv');
+                                await _saveCsv(csv, 'ar_aging_summary_$ts.csv');
                               }),
-                              const SizedBox(width: 4),
                               _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
                                   () => _exportArAgingPdf(ts)),
                             ],
@@ -2150,28 +2466,28 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                               l10n.reportsNoOutstandingInvoicesMessage),
                         )
                       else ...[
-                      _agedSummaryHeader(),
-                      ..._agedSummary
-                          .skip(_agedSummaryPage * _agedSummaryPageSize)
-                          .take(_agedSummaryPageSize)
-                          .map(_agedSummaryRow),
-                      _agedSummaryTotalsRow(),
-                      _buildReportPagination(
-                        currentPage: _agedSummaryPage,
-                        pageSize: _agedSummaryPageSize,
-                        total: _agedSummary.length,
-                        onPageChange: (p) {
-                          if (!mounted) return;
-                          setState(() => _agedSummaryPage = p);
-                        },
-                        onSizeChange: (s) {
-                          if (!mounted) return;
-                          setState(() {
-                            _agedSummaryPageSize = s;
-                            _agedSummaryPage = 0;
-                          });
-                        },
-                      ),
+                        if (!_compactReportRows) _agedSummaryHeader(),
+                        ..._agedSummary
+                            .skip(_agedSummaryPage * _agedSummaryPageSize)
+                            .take(_agedSummaryPageSize)
+                            .map(_agedSummaryRow),
+                        _agedSummaryTotalsRow(),
+                        _buildReportPagination(
+                          currentPage: _agedSummaryPage,
+                          pageSize: _agedSummaryPageSize,
+                          total: _agedSummary.length,
+                          onPageChange: (p) {
+                            if (!mounted) return;
+                            setState(() => _agedSummaryPage = p);
+                          },
+                          onSizeChange: (s) {
+                            if (!mounted) return;
+                            setState(() {
+                              _agedSummaryPageSize = s;
+                              _agedSummaryPage = 0;
+                            });
+                          },
+                        ),
                       ],
                     ],
                   ),
@@ -2179,64 +2495,64 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
               // Aged receivables table
               if (_arSection == 2 && _agedLoaded)
-              _sectionCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                      child: _cardTitle(
-                        l10n.reportsAgedReceivablesTitle(_aged.length),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _exportBtn(l10n.reportsExportCsvLabel, () async {
-                              final csv =
-                                  ReportService.exportAgedReceivablesCsv(_aged);
-                              await _saveCsv(
-                                  csv, 'aged_receivables_$ts.csv');
-                            }),
-                            const SizedBox(width: 4),
-                            _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
-                                () => _exportArAgingPdf(ts)),
-                          ],
+                _sectionCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                        child: _cardTitle(
+                          l10n.reportsAgedReceivablesTitle(_aged.length),
+                          trailing: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [
+                              _exportBtn(l10n.reportsExportCsvLabel, () async {
+                                final csv =
+                                    ReportService.exportAgedReceivablesCsv(
+                                        _aged);
+                                await _saveCsv(csv, 'aged_receivables_$ts.csv');
+                              }),
+                              _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
+                                  () => _exportArAgingPdf(ts)),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    if (_aged.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: _emptyState(
-                            l10n.reportsNoOutstandingInvoicesMessage),
-                      )
-                    else ...[
-                      _agedHeader(),
-                      ..._aged
-                          .skip(_agedPage * _agedPageSize)
-                          .take(_agedPageSize)
-                          .map(_agedRow),
-                      _agedDetailTotalsRow(),
-                      _buildReportPagination(
-                        currentPage: _agedPage,
-                        pageSize: _agedPageSize,
-                        total: _aged.length,
-                        onPageChange: (p) {
-                          if (!mounted) return;
-                          setState(() => _agedPage = p);
-                        },
-                        onSizeChange: (s) {
-                          if (!mounted) return;
-                          setState(() {
-                            _agedPageSize = s;
-                            _agedPage = 0;
-                          });
-                        },
-                      ),
+                      if (_aged.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          child: _emptyState(
+                              l10n.reportsNoOutstandingInvoicesMessage),
+                        )
+                      else ...[
+                        if (!_compactReportRows) _agedHeader(),
+                        ..._aged
+                            .skip(_agedPage * _agedPageSize)
+                            .take(_agedPageSize)
+                            .map(_agedRow),
+                        _agedDetailTotalsRow(),
+                        _buildReportPagination(
+                          currentPage: _agedPage,
+                          pageSize: _agedPageSize,
+                          total: _aged.length,
+                          onPageChange: (p) {
+                            if (!mounted) return;
+                            setState(() => _agedPage = p);
+                          },
+                          onSizeChange: (s) {
+                            if (!mounted) return;
+                            setState(() {
+                              _agedPageSize = s;
+                              _agedPage = 0;
+                            });
+                          },
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -2302,14 +2618,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   Widget _statusLegendRow(Color color, String label, int count, int total) {
     final pct = total == 0 ? '0' : (count / total * 100).toStringAsFixed(1);
-    return Row(
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Container(
             width: 14,
             height: 14,
             decoration: BoxDecoration(
                 color: color, borderRadius: BorderRadius.circular(4))),
-        const SizedBox(width: 8),
         Text('$label  ',
             style: TextStyle(
                 fontSize: 13, color: Theme.of(context).colorScheme.onSurface)),
@@ -2371,6 +2688,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             _ => (l10n.reportsBucket90PlusLabel, const Color(0xFF991B1B)),
           };
 
+    if (_compactReportRows) {
+      return _reportRecord(r.customerName, [
+        (l10n.reportsInvoiceIdLabel, r.invoiceId),
+        (l10n.reportsBucketLabel, bucketLabel),
+        if (!r.hasNoDueDate) (l10n.reportsDaysOverdueLabel, _fmtInt.format(d)),
+        (l10n.dashboardOutstandingLabel, _money(r.outstanding)),
+      ]);
+    }
     return Container(
       decoration: BoxDecoration(
         border: Border(
@@ -2483,6 +2808,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       );
 
   Widget _agedSummaryRow(AgedReceivableSummaryRow r) {
+    if (_compactReportRows) {
+      return _mobileAgingSummary(r.customerName, r);
+    }
     return Container(
       decoration: BoxDecoration(
         border: Border(
@@ -2513,6 +2841,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     );
   }
 
+  Widget _mobileAgingSummary(String title, AgedReceivableSummaryRow r) {
+    final l10n = AppLocalizations.of(context)!;
+    return _expandableReportRecord(
+      title,
+      '${l10n.dashboardOutstandingLabel} · ${_money(r.total)}',
+      [
+        (l10n.reportsCurrentBucketLabel, _money(r.current)),
+        (l10n.reportsBucket0to30Label, _money(r.d0to30)),
+        (l10n.reportsBucket31to60Label, _money(r.d31to60)),
+        (l10n.reportsBucket61to90Label, _money(r.d61to90)),
+        (l10n.reportsBucket90PlusLabel, _money(r.d90plus)),
+        (l10n.reportsNoDueDateLabel, _money(r.noDueDate)),
+      ],
+    );
+  }
+
   Widget _agedSummaryTotalsRow([List<AgedReceivableSummaryRow>? rows]) {
     final l10n = AppLocalizations.of(context)!;
     double c = 0, a30 = 0, a60 = 0, a90 = 0, a90p = 0, nd = 0, t = 0;
@@ -2524,6 +2868,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       a90p += r.d90plus;
       nd += r.noDueDate;
       t += r.total;
+    }
+    if (_compactReportRows) {
+      return _mobileAgingSummary(
+          l10n.reportsTotalRowLabel,
+          AgedReceivableSummaryRow(
+            customerName: '',
+            current: c,
+            d0to30: a30,
+            d31to60: a60,
+            d61to90: a90,
+            d90plus: a90p,
+            noDueDate: nd,
+          ));
     }
     return Container(
       decoration: BoxDecoration(
@@ -2556,6 +2913,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   Widget _agedDetailTotalsRow([List<AgedReceivable>? rows]) {
     final l10n = AppLocalizations.of(context)!;
     final total = (rows ?? _aged).fold<double>(0, (a, r) => a + r.outstanding);
+    if (_compactReportRows) {
+      return _reportRecord(l10n.reportsTotalRowLabel, [
+        (l10n.dashboardOutstandingLabel, _money(total)),
+      ], highlighted: true);
+    }
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -2606,82 +2968,67 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               // Total tax KPI
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _kpiCard(
-                            l10n.reportsTotalTaxCollectedLabel,
-                            _money(totalTax),
-                            const Color(0xFF7C3AED),
-                            Icons.account_balance_outlined),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _kpiCard(
-                            l10n.reportsTaxRateBucketsLabel,
-                            _taxBuckets.length.toString(),
-                            const Color(0xFF0284C7),
-                            Icons.pie_chart_outline),
-                      ),
-                      const SizedBox(width: 12),
-                      if (_showGstFields) ...[
-                        Expanded(
-                          child: _kpiCard(
-                              l10n.reportsCgstSgstLabel,
-                              _money(_taxBuckets.fold(0.0, (s, b) => s + b.cgst + b.sgst)),
-                              const Color(0xFF059669),
-                              Icons.call_split),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _kpiCard(
-                              l10n.reportsIgstLabel,
-                              _money(_taxBuckets.fold(0.0, (s, b) => s + b.igst)),
-                              const Color(0xFFD97706),
-                              Icons.local_shipping_outlined),
-                        ),
-                      ] else
-                        const Spacer(flex: 2),
-                    ],
-                  ),
-                ),
+                child: _reportCardGrid([
+                  _kpiCard(l10n.reportsTotalTaxCollectedLabel, _money(totalTax),
+                      const Color(0xFF7C3AED), Icons.account_balance_outlined),
+                  _kpiCard(
+                      l10n.reportsTaxRateBucketsLabel,
+                      _taxBuckets.length.toString(),
+                      const Color(0xFF0284C7),
+                      Icons.pie_chart_outline),
+                  if (_showGstFields) ...[
+                    _kpiCard(
+                        l10n.reportsCgstSgstLabel,
+                        _money(_taxBuckets.fold(
+                            0.0, (s, b) => s + b.cgst + b.sgst)),
+                        const Color(0xFF059669),
+                        Icons.call_split),
+                    _kpiCard(
+                        l10n.reportsIgstLabel,
+                        _money(_taxBuckets.fold(0.0, (s, b) => s + b.igst)),
+                        const Color(0xFFD97706),
+                        Icons.local_shipping_outlined),
+                  ],
+                ], wideColumns: _showGstFields ? 4 : 2),
               ),
 
               if (_showGstFields)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment(
-                          value: 0,
-                          icon: const Icon(Icons.percent, size: 16),
-                          label: Text(l10n.reportsTaxCollectedByRateTitle)),
-                      ButtonSegment(
-                          value: 1,
-                          icon: const Icon(Icons.qr_code, size: 16),
-                          label: Text(l10n.reportsHsnSummaryTab)),
-                      ButtonSegment(
-                          value: 2,
-                          icon: const Icon(Icons.numbers, size: 16),
-                          label: Text(l10n.reportsDocumentsIssuedTab)),
-                      ButtonSegment(
-                          value: 3,
-                          icon: const Icon(Icons.upload_file, size: 16),
-                          label: Text(l10n.reportsGstr1Tab)),
-                      ButtonSegment(
-                          value: 4,
-                          icon: const Icon(Icons.summarize_outlined, size: 16),
-                          label: Text(l10n.reportsGstr3bTab)),
-                    ],
-                    selected: {_taxSection},
-                    onSelectionChanged: (s) {
-                      if (!mounted) return;
-                      setState(() => _taxSection = s.first);
-                      _loadTaxSection();
-                    },
+                  child: SingleChildScrollView(
+                    key: const ValueKey('reports-tax-tabs'),
+                    scrollDirection: Axis.horizontal,
+                    child: SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      segments: [
+                        ButtonSegment(
+                            value: 0,
+                            icon: const Icon(Icons.percent, size: 16),
+                            label: Text(l10n.reportsTaxCollectedByRateTitle)),
+                        ButtonSegment(
+                            value: 1,
+                            icon: const Icon(Icons.qr_code, size: 16),
+                            label: Text(l10n.reportsHsnSummaryTab)),
+                        ButtonSegment(
+                            value: 2,
+                            icon: const Icon(Icons.numbers, size: 16),
+                            label: Text(l10n.reportsDocumentsIssuedTab)),
+                        ButtonSegment(
+                            value: 3,
+                            icon: const Icon(Icons.upload_file, size: 16),
+                            label: Text(l10n.reportsGstr1Tab)),
+                        ButtonSegment(
+                            value: 4,
+                            icon: const Icon(Icons.summarize_outlined, size: 16),
+                            label: Text(l10n.reportsGstr3bTab)),
+                      ],
+                      selected: {_taxSection},
+                      onSelectionChanged: (s) {
+                        if (!mounted) return;
+                        setState(() => _taxSection = s.first);
+                        _loadTaxSection();
+                      },
+                    ),
                   ),
                 ),
               if (_showGstFields && _taxSection == 1) _hsnSummaryCard(ts),
@@ -2690,66 +3037,67 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               if (_showGstFields && _taxSection == 4) _gstr3bCard(),
               // Tax breakdown table
               if (!_showGstFields || _taxSection == 0)
-              _sectionCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
-                      child: _cardTitle(
-                        l10n.reportsTaxCollectedByRateTitle,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _exportBtn(l10n.reportsExportCsvLabel, () async {
-                              final csv =
-                                  ReportService.exportTaxCsv(_taxBuckets,
-                                      showGst: _showGstFields);
-                              await _saveCsv(csv, 'tax_report_$ts.csv');
-                            }),
-                            const SizedBox(width: 4),
-                            _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
-                                () async {
-                              final (from, to) = _range;
-                              final bytes =
-                                  await ReportService.exportTaxReportPdf(
-                                _taxBuckets,
-                                currencySymbol: _sym,
-                                showFooterBranding: _showFooterBranding,
-                                showGst: _showGstFields,
-                                dateRangeLabel:
-                                    '${_formatDate(from)} – ${_formatDate(to)}  •  $_currencyScopeLabel',
-                              );
-                              await _savePdf(bytes, 'tax_report_$ts.pdf');
-                            }),
-                          ],
+                _sectionCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
+                        child: _cardTitle(
+                          l10n.reportsTaxCollectedByRateTitle,
+                          trailing: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [
+                              _exportBtn(l10n.reportsExportCsvLabel, () async {
+                                final csv = ReportService.exportTaxCsv(
+                                    _taxBuckets,
+                                    showGst: _showGstFields);
+                                await _saveCsv(csv, 'tax_report_$ts.csv');
+                              }),
+                              _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
+                                  () async {
+                                final (from, to) = _range;
+                                final bytes =
+                                    await ReportService.exportTaxReportPdf(
+                                  _taxBuckets,
+                                  currencySymbol: _sym,
+                                  showFooterBranding: _showFooterBranding,
+                                  showGst: _showGstFields,
+                                  dateRangeLabel:
+                                      '${_formatDate(from)} – ${_formatDate(to)}  •  $_currencyScopeLabel',
+                                );
+                                await _savePdf(bytes, 'tax_report_$ts.pdf');
+                              }),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                      child: Text(
-                        l10n.reportsTaxAccrualNote,
-                        style: TextStyle(
-                            fontSize: 12,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant),
-                      ),
-                    ),
-                    if (_taxBuckets.isEmpty)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: _emptyState(l10n.reportsNoTaxableItemsMessage),
-                      )
-                    else ...[
-                      _taxTableHeader(),
-                      ..._taxBuckets.map((b) => _taxRow(b, totalTax)),
-                      _taxTotalRow(totalTax),
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                        child: Text(
+                          l10n.reportsTaxAccrualNote,
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant),
+                        ),
+                      ),
+                      if (_taxBuckets.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          child: _emptyState(l10n.reportsNoTaxableItemsMessage),
+                        )
+                      else ...[
+                        if (!_compactReportRows) _taxTableHeader(),
+                        ..._taxBuckets.map((b) => _taxRow(b, totalTax)),
+                        _taxTotalRow(totalTax),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -2788,6 +3136,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final rateStr = b.rate % 1 == 0
         ? b.rate.toStringAsFixed(0)
         : b.rate.toStringAsFixed(1);
+    if (_compactReportRows) {
+      return _mobileTaxRow('$rateStr%', b.taxableAmount, b.taxCollected,
+          b.gross, '$share%');
+    }
     return Container(
       decoration: BoxDecoration(
         border: Border(
@@ -2843,6 +3195,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   Widget _taxTotalRow(double total) {
     final taxable = _taxBuckets.fold<double>(0, (a, b) => a + b.taxableAmount);
     final gross = _taxBuckets.fold<double>(0, (a, b) => a + b.gross);
+    if (_compactReportRows) {
+      return _mobileTaxRow(AppLocalizations.of(context)!.fieldTotalLabel,
+          taxable, total, gross, '100%', highlighted: true);
+    }
     TextStyle bold() => TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.bold,
@@ -2884,6 +3240,39 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       color: Theme.of(context).colorScheme.onSurfaceVariant))),
         ],
       ),
+    );
+  }
+
+  Widget _mobileTaxRow(
+      String title, double taxable, double tax, double gross, String share,
+      {bool highlighted = false}) {
+    final l10n = AppLocalizations.of(context)!;
+    return _reportRecord(
+        title,
+        [
+          (l10n.reportsTaxableAmountLabel, _money(taxable)),
+          (l10n.reportsTaxCollectedLabel, _money(tax)),
+          (l10n.reportsGrossAmountLabel, _money(gross)),
+          (l10n.reportsShareLabel, share),
+        ],
+        highlighted: highlighted);
+  }
+
+  Widget _responsiveGstTable(List<(String, int, bool)> header,
+      Iterable<List<(String, int, bool)>> rows) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!_compactReportRows) _gstTableRow(header, header: true),
+        for (final row in rows)
+          if (_compactReportRows)
+            _reportRecord(row.first.$1, [
+              for (var i = 1; i < row.length; i++)
+                if (row[i].$1.isNotEmpty) (header[i].$1, row[i].$1),
+            ])
+          else
+            _gstTableRow(row),
+      ],
     );
   }
 
@@ -2976,9 +3365,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             if (all.any((r) => r.invalidGstinCustomers.isNotEmpty))
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: _missingCostBanner(l10n.gstInvalidB2bGstinWarning(
-                    {for (final r in all) ...r.invalidGstinCustomers}
-                        .join(', '))),
+                child: _missingCostBanner(l10n.gstInvalidB2bGstinWarning({
+                  for (final r in all) ...r.invalidGstinCustomers
+                }.join(', '))),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
@@ -3014,7 +3403,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 ],
               ),
             ),
-            _gstTableRow([
+            _responsiveGstTable([
               (l10n.reportsGstSupplyTypeLabel, 2, false),
               (l10n.productMgmtHsnSacLabel, 3, false),
               (l10n.reportsGstUnitLabel, 2, false),
@@ -3022,18 +3411,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               (l10n.reportsGstQtyLabel, 2, true),
               (l10n.reportsTaxableAmountLabel, 3, true),
               (l10n.reportsTaxCollectedLabel, 3, true),
-            ], header: true),
-            for (final r
-                in rows.skip(_hsnPage * _hsnPageSize).take(_hsnPageSize))
-              _gstTableRow([
-                (r.b2b ? 'B2B' : 'B2C', 2, false),
-                (r.hsn.isEmpty ? '—' : r.hsn, 3, false),
-                (r.unit.isEmpty ? '—' : r.unit, 2, false),
-                (rate(r.rate), 2, true),
-                (qty(r.quantity), 2, true),
-                (_money(r.taxable), 3, true),
-                (_money(r.igst + r.cgst + r.sgst), 3, true),
-              ]),
+            ], [
+              for (final r
+                  in rows.skip(_hsnPage * _hsnPageSize).take(_hsnPageSize))
+                [
+                  (r.b2b ? 'B2B' : 'B2C', 2, false),
+                  (r.hsn.isEmpty ? '—' : r.hsn, 3, false),
+                  (r.unit.isEmpty ? '—' : r.unit, 2, false),
+                  (rate(r.rate), 2, true),
+                  (qty(r.quantity), 2, true),
+                  (_money(r.taxable), 3, true),
+                  (_money(r.igst + r.cgst + r.sgst), 3, true),
+                ],
+            ]),
             _buildReportPagination(
               currentPage: _hsnPage,
               pageSize: _hsnPageSize,
@@ -3086,8 +3476,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
                 child: _cardTitle(
                   l10n.purchaseApAgingSummaryTitle,
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  trailing: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
                     children: [
                       _exportBtn(l10n.reportsExportCsvLabel, () async {
                         await _saveCsv(
@@ -3108,7 +3499,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   child: _emptyState(l10n.purchaseNoPayablesMessage),
                 )
               else ...[
-                _agedSummaryHeader(payables: true),
+                if (!_compactReportRows) _agedSummaryHeader(payables: true),
                 ...p.summary.map(_agedSummaryRow),
                 _agedSummaryTotalsRow(p.summary),
               ],
@@ -3125,8 +3516,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
                   child: _cardTitle(
                     l10n.purchaseAgedBillsTitle(p.detail.length),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    trailing: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
                       children: [
                         _exportBtn(l10n.reportsExportCsvLabel, () async {
                           await _saveCsv(
@@ -3140,7 +3532,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     ),
                   ),
                 ),
-                _agedHeader(payables: true),
+                if (!_compactReportRows) _agedHeader(payables: true),
                 ...p.detail
                     .skip(_payablesPage * _payablesPageSize)
                     .take(_payablesPageSize)
@@ -3187,7 +3579,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       suppliers[k] = (b.supplierName, (suppliers[k]?.$2 ?? 0) + 1);
     }
     final keys = suppliers.keys.toList()
-      ..sort((a, b) => suppliers[a]!.$1
+      ..sort((a, b) => suppliers[a]!
+          .$1
           .toLowerCase()
           .compareTo(suppliers[b]!.$1.toLowerCase()));
     final key = suppliers.containsKey(_statementSupplierKey)
@@ -3210,48 +3603,49 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, c) => DropdownMenu<String>(
-                      width: c.maxWidth,
-                      initialSelection: key,
-                      enabled: keys.isNotEmpty,
-                      enableFilter: true,
-                      requestFocusOnTap: true,
-                      label: Text(l10n.purchaseRegisterSupplierLabel),
-                      hintText: l10n.purchaseSelectSupplierHint,
-                      leadingIcon: const Icon(Icons.search, size: 18),
-                      dropdownMenuEntries: [
-                        for (final k in keys)
-                          DropdownMenuEntry(
-                              value: k,
-                              label: '${suppliers[k]!.$1} (${suppliers[k]!.$2})'),
-                      ],
-                      onSelected: (k) {
-                        if (!mounted) return;
-                        setState(() => _statementSupplierKey = k);
-                      },
-                    ),
-                  ),
+            child: ResponsiveListToolbar(
+              primary: LayoutBuilder(
+                builder: (context, c) => DropdownMenu<String>(
+                  width: c.maxWidth,
+                  initialSelection: key,
+                  enabled: keys.isNotEmpty,
+                  enableFilter: true,
+                  requestFocusOnTap: true,
+                  label: Text(l10n.purchaseRegisterSupplierLabel),
+                  hintText: l10n.purchaseSelectSupplierHint,
+                  leadingIcon: const Icon(Icons.search, size: 18),
+                  dropdownMenuEntries: [
+                    for (final k in keys)
+                      DropdownMenuEntry(
+                          value: k,
+                          label: '${suppliers[k]!.$1} (${suppliers[k]!.$2})'),
+                  ],
+                  onSelected: (k) {
+                    if (!mounted) return;
+                    setState(() => _statementSupplierKey = k);
+                  },
                 ),
-                const SizedBox(width: 12),
-                _exportBtn(l10n.reportsExportCsvLabel, () async {
-                  if (st == null) return;
-                  await _saveCsv(
-                      ReportService.exportCustomerStatementsCsv([st],
-                          supplier: true),
-                      'supplier_statement_$ts.csv');
-                }),
-                const SizedBox(width: 4),
-                _exportBtn(l10n.customerMgmtExportPdfMenuLabel, () async {
-                  if (st == null) return;
-                  final bytes = await CustomerStatementPdfService.export([st],
-                      showFooterBranding: _showFooterBranding, supplier: true);
-                  await _savePdf(bytes, 'supplier_statement_$ts.pdf');
-                }),
-              ],
+              ),
+              actions: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  _exportBtn(l10n.reportsExportCsvLabel, () async {
+                    if (st == null) return;
+                    await _saveCsv(
+                        ReportService.exportCustomerStatementsCsv([st],
+                            supplier: true),
+                        'supplier_statement_$ts.csv');
+                  }),
+                  _exportBtn(l10n.customerMgmtExportPdfMenuLabel, () async {
+                    if (st == null) return;
+                    final bytes = await CustomerStatementPdfService.export([st],
+                        showFooterBranding: _showFooterBranding,
+                        supplier: true);
+                    await _savePdf(bytes, 'supplier_statement_$ts.pdf');
+                  }),
+                ],
+              ),
             ),
           ),
           if (keys.isEmpty)
@@ -3297,8 +3691,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           }()
       else
         for (var i = 0; i < 24; i++)
-          (DateTime(now.year, now.month - i).year,
-              DateTime(now.year, now.month - i).month),
+          (
+            DateTime(now.year, now.month - i).year,
+            DateTime(now.year, now.month - i).month
+          ),
     ];
     String label((int, int) p) => _gstr1Quarterly
         ? '${ml.formatMonthYear(DateTime(p.$1, p.$2 * 3 - 2))} – '
@@ -3335,15 +3731,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   : (last.year, last.month);
             }),
           ),
-          DropdownButton<(int, int)>(
-            value: periods.contains(_gstr1Period) ? _gstr1Period : null,
-            items: [
-              for (final p in periods)
-                DropdownMenuItem(value: p, child: Text(label(p))),
-            ],
-            onChanged: (p) {
-              if (p != null) setPeriod(() => _gstr1Period = p);
-            },
+          SizedBox(
+            width: 330,
+            child: DropdownButton<(int, int)>(
+              isExpanded: true,
+              value: periods.contains(_gstr1Period) ? _gstr1Period : null,
+              items: [
+                for (final p in periods)
+                  DropdownMenuItem(
+                      value: p,
+                      child: Text(label(p), overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (p) {
+                if (p != null) setPeriod(() => _gstr1Period = p);
+              },
+            ),
           ),
         ],
       ),
@@ -3373,14 +3775,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         ExpansionTile(
           tilePadding: const EdgeInsets.symmetric(horizontal: 20),
           leading: Icon(Icons.warning_amber_rounded, color: color),
-          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
           children: [
             for (final i in list.take(50))
               Padding(
                 padding: const EdgeInsets.fromLTRB(56, 0, 20, 6),
                 child: Align(
                     alignment: Alignment.centerLeft,
-                    child: Text(issue(i), style: const TextStyle(fontSize: 13))),
+                    child:
+                        Text(issue(i), style: const TextStyle(fontSize: 13))),
               ),
             if (list.length > 50)
               Padding(
@@ -3393,7 +3797,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         );
 
     double taxable(Iterable<double> v) => v.fold(0.0, (a, b) => a + b);
-    int docs(List<Gstr1DocRow> rows) => rows.map((x) => x.invoiceId).toSet().length;
+    int docs(List<Gstr1DocRow> rows) =>
+        rows.map((x) => x.invoiceId).toSet().length;
 
     return _sectionCard(
       padding: EdgeInsets.zero,
@@ -3423,33 +3828,59 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: _missingCostBanner(l10n.gstr1CompanyGstinMissing),
               ),
-            _gstTableRow([
+            _responsiveGstTable([
               (l10n.gstr1SectionLabel, 5, false),
               (l10n.gstr1RowsLabel, 2, true),
               (l10n.reportsTaxableAmountLabel, 3, true),
-            ], header: true),
-            for (final (name, count, value) in [
-              ('B2B (4A)', docs(r.b2b), taxable(r.b2b.map((x) => x.taxable))),
-              ('B2C Large (5)', docs(r.b2cl), taxable(r.b2cl.map((x) => x.taxable))),
-              ('B2C Small (7)', r.b2cs.length, taxable(r.b2cs.map((x) => x.taxable))),
-              ('${l10n.gstr1NotesRegistered} (9B)', docs(r.cdnr),
-                  taxable(r.cdnr.map((x) => x.taxable))),
-              ('${l10n.gstr1NotesUnregistered} (9B)', docs(r.cdnur),
-                  taxable(r.cdnur.map((x) => x.taxable))),
-              ('${l10n.gstr1NilExempt} (8)', 4,
-                  taxable(r.exemp.map((x) => x.nil + x.exempt + x.nonGst))),
-              ('HSN B2B (12)', r.hsnB2b.length, taxable(r.hsnB2b.map((x) => x.taxable))),
-              ('HSN B2C (12)', r.hsnB2c.length, taxable(r.hsnB2c.map((x) => x.taxable))),
-            ])
-              _gstTableRow([
-                (name, 5, false),
-                ('$count', 2, true),
-                (_money(value), 3, true),
-              ]),
-            _gstTableRow([
-              ('${l10n.reportsDocumentsIssuedTab} (13)', 5, false),
-              ('${r.docs.fold(0, (a, d) => a + d.total)}', 2, true),
-              ('', 3, true),
+            ], [
+              for (final (name, count, value) in [
+                ('B2B (4A)', docs(r.b2b), taxable(r.b2b.map((x) => x.taxable))),
+                (
+                  'B2C Large (5)',
+                  docs(r.b2cl),
+                  taxable(r.b2cl.map((x) => x.taxable))
+                ),
+                (
+                  'B2C Small (7)',
+                  r.b2cs.length,
+                  taxable(r.b2cs.map((x) => x.taxable))
+                ),
+                (
+                  '${l10n.gstr1NotesRegistered} (9B)',
+                  docs(r.cdnr),
+                  taxable(r.cdnr.map((x) => x.taxable))
+                ),
+                (
+                  '${l10n.gstr1NotesUnregistered} (9B)',
+                  docs(r.cdnur),
+                  taxable(r.cdnur.map((x) => x.taxable))
+                ),
+                (
+                  '${l10n.gstr1NilExempt} (8)',
+                  4,
+                  taxable(r.exemp.map((x) => x.nil + x.exempt + x.nonGst))
+                ),
+                (
+                  'HSN B2B (12)',
+                  r.hsnB2b.length,
+                  taxable(r.hsnB2b.map((x) => x.taxable))
+                ),
+                (
+                  'HSN B2C (12)',
+                  r.hsnB2c.length,
+                  taxable(r.hsnB2c.map((x) => x.taxable))
+                ),
+              ])
+                [
+                  (name, 5, false),
+                  ('$count', 2, true),
+                  (_money(value), 3, true),
+                ],
+              [
+                ('${l10n.reportsDocumentsIssuedTab} (13)', 5, false),
+                ('${r.docs.fold(0, (a, d) => a + d.total)}', 2, true),
+                ('', 3, true),
+              ],
             ]),
             if (r.excluded.isNotEmpty)
               issueList(l10n.gstr1ExcludedTitle(r.excluded.length), r.excluded,
@@ -3471,46 +3902,46 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 spacing: 12,
                 runSpacing: 8,
                 children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.picture_as_pdf_outlined),
-                label: Text(l10n.customerMgmtExportPdfMenuLabel),
-                onPressed: _gstr1Loading
-                    ? null
-                    : () async {
-                        final (y, n) = _gstr1Period;
-                        final bytes = await Gstr1PdfWriter.build(r,
-                            periodLabel: _returnPeriodLabel(),
-                            company: await ref
-                                .read(companyInfoRepositoryProvider)
-                                .getCompanyInfo(),
-                            datePattern: _datePattern,
-                            showFooterBranding: _showFooterBranding);
-                        if (!mounted) return;
-                        await _savePdf(
-                            bytes,
-                            _gstr1Quarterly
-                                ? 'gstr1_$y-Q$n.pdf'
-                                : 'gstr1_$y-${n.toString().padLeft(2, '0')}.pdf');
-                      },
-              ),
-              FilledButton.icon(
-                icon: const Icon(Icons.table_view_outlined),
-                label: Text(l10n.gstr1ExportExcel),
-                onPressed: !r.companyGstinValid || _gstr1Loading
-                    ? null
-                    : () async {
-                        final (y, n) = _gstr1Period;
-                        final name = _gstr1Quarterly
-                            ? 'gstr1_$y-Q$n.xlsx'
-                            : 'gstr1_$y-${n.toString().padLeft(2, '0')}.xlsx';
-                        await _saveBytes(
-                            Gstr1ExcelWriter.build(r,
-                                includeRegister: _gstr1IncludeRegister),
-                            name,
-                            'xlsx',
-                            l10n.gstr1ExportExcel);
-                      },
-              ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                    label: Text(l10n.customerMgmtExportPdfMenuLabel),
+                    onPressed: _gstr1Loading
+                        ? null
+                        : () async {
+                            final (y, n) = _gstr1Period;
+                            final bytes = await Gstr1PdfWriter.build(r,
+                                periodLabel: _returnPeriodLabel(),
+                                company: await ref
+                                    .read(companyInfoRepositoryProvider)
+                                    .getCompanyInfo(),
+                                datePattern: _datePattern,
+                                showFooterBranding: _showFooterBranding);
+                            if (!mounted) return;
+                            await _savePdf(
+                                bytes,
+                                _gstr1Quarterly
+                                    ? 'gstr1_$y-Q$n.pdf'
+                                    : 'gstr1_$y-${n.toString().padLeft(2, '0')}.pdf');
+                          },
+                  ),
+                  FilledButton.icon(
+                    icon: const Icon(Icons.table_view_outlined),
+                    label: Text(l10n.gstr1ExportExcel),
+                    onPressed: !r.companyGstinValid || _gstr1Loading
+                        ? null
+                        : () async {
+                            final (y, n) = _gstr1Period;
+                            final name = _gstr1Quarterly
+                                ? 'gstr1_$y-Q$n.xlsx'
+                                : 'gstr1_$y-${n.toString().padLeft(2, '0')}.xlsx';
+                            await _saveBytes(
+                                Gstr1ExcelWriter.build(r,
+                                    includeRegister: _gstr1IncludeRegister),
+                                name,
+                                'xlsx',
+                                l10n.gstr1ExportExcel);
+                          },
+                  ),
                 ],
               ),
             ),
@@ -3548,9 +3979,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     String rate(double v) => '${v.toStringAsFixed(v % 1 == 0 ? 0 : 2)}%';
     String issue(PurchaseGstIssue i) {
       final msg = switch (i.kind) {
-        PurchaseGstIssueKind.invalidSupplierGstin => l10n.purchaseIssueInvalidGstin,
-        PurchaseGstIssueKind.taxWithoutGstin => l10n.purchaseIssueTaxWithoutGstin,
-        PurchaseGstIssueKind.unusualRate => l10n.gstr1IssueUnusualRate(i.detail),
+        PurchaseGstIssueKind.invalidSupplierGstin =>
+          l10n.purchaseIssueInvalidGstin,
+        PurchaseGstIssueKind.taxWithoutGstin =>
+          l10n.purchaseIssueTaxWithoutGstin,
+        PurchaseGstIssueKind.unusualRate =>
+          l10n.gstr1IssueUnusualRate(i.detail),
       };
       return i.billNumber.isEmpty ? msg : '${i.billNumber} — $msg';
     }
@@ -3572,220 +4006,249 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: SegmentedButton<int>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                        value: 0,
-                        icon: const Icon(Icons.receipt_long_outlined, size: 16),
-                        label: Text(l10n.purchaseRegisterTitle)),
-                    ButtonSegment(
-                        value: 1,
-                        icon: const Icon(Icons.schedule, size: 16),
-                        label: Text(l10n.purchasePayablesTab)),
-                    ButtonSegment(
-                        value: 2,
-                        icon: const Icon(Icons.description_outlined, size: 16),
-                        label: Text(l10n.purchaseSupplierStatementTab)),
-                  ],
-                  selected: {_purchaseSection},
-                  onSelectionChanged: (v) {
-                    if (!mounted) return;
-                    setState(() => _purchaseSection = v.first);
-                    if (v.first >= 1 && _payables == null) _loadPayables();
-                  },
+                child: SingleChildScrollView(
+                  key: const ValueKey('reports-purchases-tabs'),
+                  scrollDirection: Axis.horizontal,
+                  child: SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                          value: 0,
+                          icon:
+                              const Icon(Icons.receipt_long_outlined, size: 16),
+                          label: Text(l10n.purchaseRegisterTitle)),
+                      ButtonSegment(
+                          value: 1,
+                          icon: const Icon(Icons.schedule, size: 16),
+                          label: Text(l10n.purchasePayablesTab)),
+                      ButtonSegment(
+                          value: 2,
+                          icon:
+                              const Icon(Icons.description_outlined, size: 16),
+                          label: Text(l10n.purchaseSupplierStatementTab)),
+                    ],
+                    selected: {_purchaseSection},
+                    onSelectionChanged: (v) {
+                      if (!mounted) return;
+                      setState(() => _purchaseSection = v.first);
+                      if (v.first >= 1 && _payables == null) _loadPayables();
+                    },
+                  ),
                 ),
               ),
               if (_purchaseSection == 1) _payablesSection(ts),
               if (_purchaseSection == 2) _supplierStatementCard(ts),
               if (_purchaseSection == 0)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _reportCardGrid([
+                    _kpiCard(l10n.purchaseKpiTotal, _money(sum((x) => x.total)),
+                        const Color(0xFF7C3AED), Icons.shopping_cart_outlined),
+                    _kpiCard(
+                        l10n.purchaseKpiTaxable,
+                        _money(sum((x) => x.taxable)),
+                        const Color(0xFF0284C7),
+                        Icons.receipt_long_outlined),
+                    if (gst) ...[
+                      _kpiCard(
+                          l10n.purchaseKpiItc,
+                          _money(r.itcRegular.total + r.rcmTax.total),
+                          const Color(0xFF059669),
+                          Icons.verified_outlined),
+                      _kpiCard(
+                          l10n.purchaseKpiNotClaimable,
+                          _money(r.ineligibleTax.total),
+                          const Color(0xFFD97706),
+                          Icons.block_outlined),
+                    ],
+                  ], wideColumns: gst ? 4 : 2),
+                ),
+              if (_purchaseSection == 0)
+                _sectionCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                          child: _kpiCard(l10n.purchaseKpiTotal,
-                              _money(sum((x) => x.total)),
-                              const Color(0xFF7C3AED), Icons.shopping_cart_outlined)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: _kpiCard(l10n.purchaseKpiTaxable,
-                              _money(sum((x) => x.taxable)),
-                              const Color(0xFF0284C7), Icons.receipt_long_outlined)),
-                      if (gst) ...[
-                        const SizedBox(width: 12),
-                        Expanded(
-                            child: _kpiCard(l10n.purchaseKpiItc,
-                                _money(r.itcRegular.total + r.rcmTax.total),
-                                const Color(0xFF059669), Icons.verified_outlined)),
-                        const SizedBox(width: 12),
-                        Expanded(
-                            child: _kpiCard(l10n.purchaseKpiNotClaimable,
-                                _money(r.ineligibleTax.total),
-                                const Color(0xFFD97706), Icons.block_outlined)),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                        child: _cardTitle(
+                          l10n.purchaseRegisterTitle,
+                          trailing: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [
+                              _exportBtn(l10n.reportsExportCsvLabel, () async {
+                                await _saveCsv(
+                                    PurchaseRegisterExport.csv(r.rows,
+                                        datePattern: _datePattern),
+                                    'purchase_register_$ts.csv');
+                              }),
+                              _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
+                                  () async {
+                                final bytes = await PurchaseRegisterExport.pdf(
+                                    r,
+                                    periodLabel: periodLabel,
+                                    company: await ref
+                                        .read(companyInfoRepositoryProvider)
+                                        .getCompanyInfo(),
+                                    datePattern: _datePattern,
+                                    showFooterBranding: _showFooterBranding);
+                                if (!mounted) return;
+                                await _savePdf(
+                                    bytes, 'purchase_register_$ts.pdf');
+                              }),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (r.rows.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          child: _emptyState(l10n.purchaseRegisterEmpty),
+                        )
+                      else ...[
+                        if (gst && r.warnings.isNotEmpty)
+                          ExpansionTile(
+                            tilePadding:
+                                const EdgeInsets.symmetric(horizontal: 20),
+                            leading: const Icon(Icons.warning_amber_rounded,
+                                color: Colors.orange),
+                            title: Text(
+                                l10n.gstr1WarningsTitle(r.warnings.length),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600)),
+                            children: [
+                              for (final i in r.warnings.take(50))
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(56, 0, 20, 6),
+                                  child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(issue(i),
+                                          style:
+                                              const TextStyle(fontSize: 13))),
+                                ),
+                            ],
+                          ),
+                        if (gst) ...[
+                          _responsiveGstTable([
+                            (l10n.fieldTaxRateLabel, 2, false),
+                            (l10n.reportsTaxableAmountLabel, 3, true),
+                            ('IGST', 2, true),
+                            ('CGST', 2, true),
+                            ('SGST', 2, true),
+                          ], [
+                            for (final b in r.byRate)
+                              [
+                                (rate(b.rate), 2, false),
+                                (_money(b.taxable), 3, true),
+                                (_money(b.igst), 2, true),
+                                (_money(b.cgst), 2, true),
+                                (_money(b.sgst), 2, true),
+                              ],
+                          ]),
+                          const SizedBox(height: 16),
+                        ],
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (gst)
+                                for (final (key, label) in [
+                                  ('all', l10n.invoiceMgmtStatusAllLabel),
+                                  ('registered', l10n.purchaseFilterRegistered),
+                                  (
+                                    'unregistered',
+                                    l10n.purchaseFilterUnregistered
+                                  ),
+                                ])
+                                  ChoiceChip(
+                                    label: Text(label),
+                                    selected: _purchaseFilter == key,
+                                    onSelected: (_) =>
+                                        setFilter(() => _purchaseFilter = key),
+                                  ),
+                              SizedBox(
+                                width: 240,
+                                child: TextField(
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    prefixIcon:
+                                        const Icon(Icons.search, size: 18),
+                                    hintText: l10n.purchaseRegisterSearchHint,
+                                    border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(
+                                            AppBorderRadius.xsmall)),
+                                  ),
+                                  onChanged: (v) =>
+                                      setFilter(() => _purchaseQuery = v),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _responsiveGstTable([
+                          (l10n.invoiceMgmtColDate, 2, false),
+                          (l10n.purchaseRegisterBillNoLabel, 2, false),
+                          (l10n.purchaseRegisterSupplierLabel, 3, false),
+                          if (gst) ('GSTIN', 3, false),
+                          (l10n.reportsTaxableAmountLabel, 2, true),
+                          (l10n.fieldTaxLabel, 2, true),
+                          (l10n.fieldTotalLabel, 2, true),
+                          if (gst) ('ITC', 1, true),
+                        ], [
+                          for (final x in rows
+                              .skip(_purchasePage * _purchasePageSize)
+                              .take(_purchasePageSize))
+                            [
+                              (_formatDate(x.date), 2, false),
+                              (
+                                x.billNumber.isEmpty ? '—' : x.billNumber,
+                                2,
+                                false
+                              ),
+                              (x.supplierName, 3, false),
+                              if (gst)
+                                (
+                                  x.supplierGstin.isEmpty
+                                      ? '—'
+                                      : x.supplierGstin,
+                                  3,
+                                  false
+                                ),
+                              (_money(x.taxable), 2, true),
+                              (_money(x.tax), 2, true),
+                              (_money(x.total), 2, true),
+                              if (gst)
+                                (
+                                  x.reverseCharge
+                                      ? 'RCM'
+                                      : x.itcEligible
+                                          ? 'Y'
+                                          : 'N',
+                                  1,
+                                  true
+                                ),
+                            ],
+                        ]),
+                        _buildReportPagination(
+                          currentPage: _purchasePage,
+                          pageSize: _purchasePageSize,
+                          total: rows.length,
+                          onPageChange: (p) {
+                            if (!mounted) return;
+                            setState(() => _purchasePage = p);
+                          },
+                          onSizeChange: (n) =>
+                              setFilter(() => _purchasePageSize = n),
+                        ),
                       ],
                     ],
                   ),
                 ),
-              ),
-              if (_purchaseSection == 0)
-              _sectionCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                      child: _cardTitle(
-                        l10n.purchaseRegisterTitle,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _exportBtn(l10n.reportsExportCsvLabel, () async {
-                              await _saveCsv(
-                                  PurchaseRegisterExport.csv(r.rows,
-                                      datePattern: _datePattern),
-                                  'purchase_register_$ts.csv');
-                            }),
-                            const SizedBox(width: 4),
-                            _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
-                                () async {
-                              final bytes = await PurchaseRegisterExport.pdf(r,
-                                  periodLabel: periodLabel,
-                                  company: await ref
-                                      .read(companyInfoRepositoryProvider)
-                                      .getCompanyInfo(),
-                                  datePattern: _datePattern,
-                                  showFooterBranding: _showFooterBranding);
-                              if (!mounted) return;
-                              await _savePdf(bytes, 'purchase_register_$ts.pdf');
-                            }),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (r.rows.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: _emptyState(l10n.purchaseRegisterEmpty),
-                      )
-                    else ...[
-                      if (gst && r.warnings.isNotEmpty)
-                        ExpansionTile(
-                          tilePadding: const EdgeInsets.symmetric(horizontal: 20),
-                          leading: const Icon(Icons.warning_amber_rounded,
-                              color: Colors.orange),
-                          title: Text(l10n.gstr1WarningsTitle(r.warnings.length),
-                              style: const TextStyle(fontWeight: FontWeight.w600)),
-                          children: [
-                            for (final i in r.warnings.take(50))
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(56, 0, 20, 6),
-                                child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(issue(i),
-                                        style: const TextStyle(fontSize: 13))),
-                              ),
-                          ],
-                        ),
-                      if (gst) ...[
-                        _gstTableRow([
-                          (l10n.fieldTaxRateLabel, 2, false),
-                          (l10n.reportsTaxableAmountLabel, 3, true),
-                          ('IGST', 2, true),
-                          ('CGST', 2, true),
-                          ('SGST', 2, true),
-                        ], header: true),
-                        for (final b in r.byRate)
-                          _gstTableRow([
-                            (rate(b.rate), 2, false),
-                            (_money(b.taxable), 3, true),
-                            (_money(b.igst), 2, true),
-                            (_money(b.cgst), 2, true),
-                            (_money(b.sgst), 2, true),
-                          ]),
-                        const SizedBox(height: 16),
-                      ],
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (gst)
-                              for (final (key, label) in [
-                                ('all', l10n.invoiceMgmtStatusAllLabel),
-                                ('registered', l10n.purchaseFilterRegistered),
-                                ('unregistered', l10n.purchaseFilterUnregistered),
-                              ])
-                                ChoiceChip(
-                                  label: Text(label),
-                                  selected: _purchaseFilter == key,
-                                  onSelected: (_) =>
-                                      setFilter(() => _purchaseFilter = key),
-                                ),
-                            SizedBox(
-                              width: 240,
-                              child: TextField(
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  prefixIcon: const Icon(Icons.search, size: 18),
-                                  hintText: l10n.purchaseRegisterSearchHint,
-                                  border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppBorderRadius.xsmall)),
-                                ),
-                                onChanged: (v) =>
-                                    setFilter(() => _purchaseQuery = v),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _gstTableRow([
-                        (l10n.invoiceMgmtColDate, 2, false),
-                        (l10n.purchaseRegisterBillNoLabel, 2, false),
-                        (l10n.purchaseRegisterSupplierLabel, 3, false),
-                        if (gst) ('GSTIN', 3, false),
-                        (l10n.reportsTaxableAmountLabel, 2, true),
-                        (l10n.fieldTaxLabel, 2, true),
-                        (l10n.fieldTotalLabel, 2, true),
-                        if (gst) ('ITC', 1, true),
-                      ], header: true),
-                      for (final x in rows
-                          .skip(_purchasePage * _purchasePageSize)
-                          .take(_purchasePageSize))
-                        _gstTableRow([
-                          (_formatDate(x.date), 2, false),
-                          (x.billNumber.isEmpty ? '—' : x.billNumber, 2, false),
-                          (x.supplierName, 3, false),
-                          if (gst)
-                            (x.supplierGstin.isEmpty ? '—' : x.supplierGstin, 3, false),
-                          (_money(x.taxable), 2, true),
-                          (_money(x.tax), 2, true),
-                          (_money(x.total), 2, true),
-                          if (gst)
-                            (x.reverseCharge
-                                ? 'RCM'
-                                : x.itcEligible ? 'Y' : 'N', 1, true),
-                        ]),
-                      _buildReportPagination(
-                        currentPage: _purchasePage,
-                        pageSize: _purchasePageSize,
-                        total: rows.length,
-                        onPageChange: (p) {
-                          if (!mounted) return;
-                          setState(() => _purchasePage = p);
-                        },
-                        onSizeChange: (n) => setFilter(() => _purchasePageSize = n),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
             ],
           ),
         ),
@@ -3800,10 +4263,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final r = _gstr3b;
     Widget table(List<(String, int, bool)> header,
             List<List<(String, int, bool)>> rows) =>
-        Column(children: [
-          _gstTableRow(header, header: true),
-          for (final row in rows) _gstTableRow(row),
-        ]);
+        _responsiveGstTable(header, rows);
     Widget heading(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -4009,21 +4469,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               child: _emptyState(l10n.reportsNoDocumentsIssuedMessage),
             )
           else ...[
-            _gstTableRow([
+            _responsiveGstTable([
               (l10n.reportsGstDocNatureLabel, 4, false),
               (l10n.reportsGstFromLabel, 3, false),
               (l10n.reportsGstToLabel, 3, false),
               (l10n.reportsGstTotalNumberLabel, 2, true),
               (l10n.reportsGstCancelledLabel, 2, true),
-            ], header: true),
-            for (final r in _docRows!)
-              _gstTableRow([
-                (nature(r.type), 4, false),
-                (r.from, 3, false),
-                (r.to, 3, false),
-                ('${r.total}', 2, true),
-                ('${r.cancelled}', 2, true),
-              ]),
+            ], [
+              for (final r in _docRows!)
+                [
+                  (nature(r.type), 4, false),
+                  (r.from, 3, false),
+                  (r.to, 3, false),
+                  ('${r.total}', 2, true),
+                  ('${r.cancelled}', 2, true),
+                ],
+            ]),
           ],
         ],
       ),
@@ -4107,8 +4568,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             child: _cardTitle(
               AppLocalizations.of(context)!
                   .reportsTopCustomersByRevenueTitle(_topCustomers.length),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
+              trailing: Wrap(
+                spacing: 4,
+                runSpacing: 4,
                 children: [
                   _exportBtn(
                       AppLocalizations.of(context)!.reportsExportCsvLabel,
@@ -4117,7 +4579,6 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                         ReportService.exportTopCustomersCsv(_topCustomers);
                     await _saveCsv(csv, 'top_customers_$ts.csv');
                   }),
-                  const SizedBox(width: 4),
                   _exportBtn(
                       AppLocalizations.of(context)!
                           .customerMgmtExportPdfMenuLabel, () async {
@@ -4142,69 +4603,71 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   AppLocalizations.of(context)!.reportsNoCustomerDataMessage),
             )
           else ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-              child: Column(
-                children: _topCustomers.take(5).map((c) {
-                  final pct = c.collected / maxCollected;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 140,
-                          child: Text(c.name,
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  color:
-                                      Theme.of(context).colorScheme.onSurface),
-                              overflow: TextOverflow.ellipsis),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Stack(
-                            children: [
-                              Container(
-                                height: 20,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                              ),
-                              FractionallySizedBox(
-                                widthFactor: pct.clamp(0.0, 1.0),
-                                child: Container(
+            if (!_compactReportRows)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: Column(
+                  children: _topCustomers.take(5).map((c) {
+                    final pct = c.collected / maxCollected;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 140,
+                            child: Text(c.name,
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface),
+                                overflow: TextOverflow.ellipsis),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Stack(
+                              children: [
+                                Container(
                                   height: 20,
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF3B82F6),
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest,
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                 ),
-                              ),
-                            ],
+                                FractionallySizedBox(
+                                  widthFactor: pct.clamp(0.0, 1.0),
+                                  child: Container(
+                                    height: 20,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF3B82F6),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 110,
-                          child: Text(
-                            _money(c.collected),
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Theme.of(context).primaryColor),
+                          const SizedBox(width: 12),
+                          SizedBox(
+                            width: 110,
+                            child: Text(
+                              _money(c.collected),
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Theme.of(context).primaryColor),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  );
-                }).toList(),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
               ),
-            ),
-            _customerTableHeader(),
+            if (!_compactReportRows) _customerTableHeader(),
             ..._topCustomers
                 .skip(_customersPage * _customersPageSize)
                 .take(_customersPageSize)
@@ -4246,38 +4709,36 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: _statementCustomers.isEmpty
-                        ? null
-                        : _pickStatementCustomer,
-                    borderRadius: BorderRadius.circular(4),
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.labelCustomer,
-                        isDense: true,
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        suffixIcon: const Icon(Icons.arrow_drop_down),
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: Text(
-                        selectedCustomer == null
-                            ? l10n.reportsSelectCustomerTitle
-                            : '${selectedCustomer.name} (${selectedCustomer.invoiceCount})',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: selectedCustomer == null
-                              ? Theme.of(context).colorScheme.onSurfaceVariant
-                              : Theme.of(context).colorScheme.onSurface,
-                        ),
+            child: ResponsiveFormFields(
+              stack: _compactReportRows,
+              fields: [
+                InkWell(
+                  onTap: _statementCustomers.isEmpty
+                      ? null
+                      : _pickStatementCustomer,
+                  borderRadius: BorderRadius.circular(4),
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: l10n.labelCustomer,
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      suffixIcon: const Icon(Icons.arrow_drop_down),
+                      border: const OutlineInputBorder(),
+                    ),
+                    child: Text(
+                      selectedCustomer == null
+                          ? l10n.reportsSelectCustomerTitle
+                          : '${selectedCustomer.name} (${selectedCustomer.invoiceCount})',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: selectedCustomer == null
+                            ? Theme.of(context).colorScheme.onSurfaceVariant
+                            : Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
                 if (_currencyScope == _CurrencyScope.all &&
                     _customerStatements.isNotEmpty) ...[
                   SizedBox(
@@ -4307,29 +4768,25 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 12),
                 ],
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _exportBtn(l10n.reportsExportCsvLabel, () async {
-                        final csv = ReportService.exportCustomerStatementsCsv(
-                            visibleStatements);
-                        await _saveCsv(csv, 'customer_statement_$ts.csv');
-                      }),
-                      const SizedBox(width: 4),
-                      _exportBtn(l10n.customerMgmtExportPdfMenuLabel, () async {
-                        if (visibleStatements.isEmpty) return;
-                        final bytes = await CustomerStatementPdfService.export(
-                          visibleStatements,
-                          showFooterBranding: _showFooterBranding,
-                        );
-                        await _savePdf(bytes, 'customer_statement_$ts.pdf');
-                      }),
-                    ],
-                  ),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    _exportBtn(l10n.reportsExportCsvLabel, () async {
+                      final csv = ReportService.exportCustomerStatementsCsv(
+                          visibleStatements);
+                      await _saveCsv(csv, 'customer_statement_$ts.csv');
+                    }),
+                    _exportBtn(l10n.customerMgmtExportPdfMenuLabel, () async {
+                      if (visibleStatements.isEmpty) return;
+                      final bytes = await CustomerStatementPdfService.export(
+                        visibleStatements,
+                        showFooterBranding: _showFooterBranding,
+                      );
+                      await _savePdf(bytes, 'customer_statement_$ts.pdf');
+                    }),
+                  ],
                 ),
               ],
             ),
@@ -4358,14 +4815,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-          child: Row(
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               Text(statement.customerName,
                   style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
                       color: Theme.of(context).colorScheme.onSurface)),
-              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -4385,7 +4844,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           child: _statementSummaryCards(statement, supplier: supplier),
         ),
-        _statementTableHeader(),
+        if (!_compactReportRows) _statementTableHeader(),
         if (statement.lines.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 20),
@@ -4430,6 +4889,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           Icons.warning_amber_outlined),
     ];
 
+    if (_compactReportRows) {
+      return _reportCardGrid(cards, wideColumns: 3);
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -4485,6 +4947,24 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   Widget _statementRow(
       CustomerStatement statement, int rank, CustomerStatementLine line) {
+    if (_compactReportRows) {
+      final l10n = AppLocalizations.of(context)!;
+      return _expandableReportRecord(
+        '${line.type} · ${line.reference}',
+        '${_formatStoredDate(line.date)} · ${l10n.reportsBalanceColumnLabel} ${_statementMoney(statement, line.balance)}',
+        [
+          (l10n.customerMgmtCsvColDescriptionHeader, line.description),
+          (
+            l10n.reportsDebitColumnLabel,
+            _statementMoney(statement, line.debit)
+          ),
+          (
+            l10n.reportsCreditColumnLabel,
+            _statementMoney(statement, line.credit)
+          ),
+        ],
+      );
+    }
     return Container(
       decoration: BoxDecoration(
           border: Border(
@@ -4586,6 +5066,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Widget _customerRow(int rank, TopCustomer c) {
+    if (_compactReportRows) {
+      final l10n = AppLocalizations.of(context)!;
+      return _expandableReportRecord(
+        '$rank. ${c.name}',
+        '${l10n.dashboardCollectedLabel} · ${_money(c.collected)}',
+        [
+          (l10n.navInvoices, _fmtInt.format(c.invoiceCount)),
+          (l10n.reportsBilledLabel, _money(c.billed)),
+          (l10n.dashboardOutstandingLabel, _money(c.outstanding)),
+        ],
+      );
+    }
     return Container(
       decoration: BoxDecoration(
           border: Border(
@@ -4677,64 +5169,73 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                                               .reportsProfitLabel
                                           : AppLocalizations.of(context)!
                                               .reportsNavRevenueLabel),
-                              trailing: _hideCost ? null : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  TextButton.icon(
-                                    onPressed: () {
-                                      if (!mounted) return;
-                                      setState(() => _rankProductsByProfit =
-                                          !_rankProductsByProfit);
-                                      _loadTab(4);
-                                    },
-                                    icon: Icon(
-                                        _rankProductsByProfit
-                                            ? Icons.trending_up
-                                            : Icons.payments_outlined,
-                                        size: 16),
-                                    label: Text(
-                                        _rankProductsByProfit
-                                            ? AppLocalizations.of(context)!
-                                                .reportsRankByProfitLabel
-                                            : AppLocalizations.of(context)!
-                                                .reportsRankByRevenueLabel,
-                                        style: const TextStyle(fontSize: 12)),
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 6),
+                              trailing: _hideCost
+                                  ? null
+                                  : Wrap(
+                                      spacing: 4,
+                                      runSpacing: 4,
+                                      children: [
+                                        TextButton.icon(
+                                          onPressed: () {
+                                            if (!mounted) return;
+                                            setState(() =>
+                                                _rankProductsByProfit =
+                                                    !_rankProductsByProfit);
+                                            _loadTab(4);
+                                          },
+                                          icon: Icon(
+                                              _rankProductsByProfit
+                                                  ? Icons.trending_up
+                                                  : Icons.payments_outlined,
+                                              size: 16),
+                                          label: Text(
+                                              _rankProductsByProfit
+                                                  ? AppLocalizations.of(
+                                                          context)!
+                                                      .reportsRankByProfitLabel
+                                                  : AppLocalizations.of(
+                                                          context)!
+                                                      .reportsRankByRevenueLabel,
+                                              style: const TextStyle(
+                                                  fontSize: 12)),
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 6),
+                                          ),
+                                        ),
+                                        _exportBtn(
+                                            AppLocalizations.of(context)!
+                                                .reportsExportCsvLabel,
+                                            () async {
+                                          final csv = ReportService
+                                              .exportTopProductsCsv(
+                                                  _topProducts);
+                                          await _saveCsv(
+                                              csv, 'top_products_$ts.csv');
+                                        }),
+                                        _exportBtn(
+                                            AppLocalizations.of(context)!
+                                                .customerMgmtExportPdfMenuLabel,
+                                            () async {
+                                          final (from, to) = _range;
+                                          final bytes = await ReportService
+                                              .exportTopProductsPdf(
+                                            _topProducts,
+                                            currencySymbol: _sym,
+                                            rankByProfit: _rankProductsByProfit,
+                                            showFooterBranding:
+                                                _showFooterBranding,
+                                            dateRangeLabel:
+                                                '${_formatDate(from)} – ${_formatDate(to)}  •  $_currencyScopeLabel',
+                                          );
+                                          await _savePdf(
+                                              bytes, 'top_products_$ts.pdf');
+                                        }),
+                                      ],
                                     ),
-                                  ),
-                                  _exportBtn(
-                                      AppLocalizations.of(context)!
-                                          .reportsExportCsvLabel, () async {
-                                    final csv =
-                                        ReportService.exportTopProductsCsv(
-                                            _topProducts);
-                                    await _saveCsv(csv, 'top_products_$ts.csv');
-                                  }),
-                                  const SizedBox(width: 4),
-                                  _exportBtn(
-                                      AppLocalizations.of(context)!
-                                          .customerMgmtExportPdfMenuLabel,
-                                      () async {
-                                    final (from, to) = _range;
-                                    final bytes = await ReportService
-                                        .exportTopProductsPdf(
-                                      _topProducts,
-                                      currencySymbol: _sym,
-                                      rankByProfit: _rankProductsByProfit,
-                                      showFooterBranding: _showFooterBranding,
-                                      dateRangeLabel:
-                                          '${_formatDate(from)} – ${_formatDate(to)}  •  $_currencyScopeLabel',
-                                    );
-                                    await _savePdf(
-                                        bytes, 'top_products_$ts.pdf');
-                                  }),
-                                ],
-                              ),
                             ),
                           ),
                           if (!_hideCost && _missingCostItemCount > 0)
@@ -4750,77 +5251,81 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                             )
                           else ...[
                             // Horizontal bars
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                              child: Column(
-                                children: _topProducts.take(10).map((p) {
-                                  final pct = p.revenue / maxRevenue;
-                                  return Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 6),
-                                    child: Row(
-                                      children: [
-                                        SizedBox(
-                                          width: 160,
-                                          child: Text(p.name,
-                                              style: TextStyle(
-                                                  fontSize: 13,
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .onSurface),
-                                              overflow: TextOverflow.ellipsis),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Stack(
-                                            children: [
-                                              Container(
-                                                height: 20,
-                                                decoration: BoxDecoration(
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .surfaceContainerHighest,
-                                                  borderRadius:
-                                                      BorderRadius.circular(4),
-                                                ),
-                                              ),
-                                              FractionallySizedBox(
-                                                widthFactor:
-                                                    pct.clamp(0.0, 1.0),
-                                                child: Container(
+                            if (!_compactReportRows)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                                child: Column(
+                                  children: _topProducts.take(10).map((p) {
+                                    final pct = p.revenue / maxRevenue;
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 6),
+                                      child: Row(
+                                        children: [
+                                          SizedBox(
+                                            width: 160,
+                                            child: Text(p.name,
+                                                style: TextStyle(
+                                                    fontSize: 13,
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .onSurface),
+                                                overflow:
+                                                    TextOverflow.ellipsis),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Stack(
+                                              children: [
+                                                Container(
                                                   height: 20,
                                                   decoration: BoxDecoration(
-                                                    color:
-                                                        const Color(0xFF7C3AED),
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .surfaceContainerHighest,
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                             4),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
+                                                FractionallySizedBox(
+                                                  widthFactor:
+                                                      pct.clamp(0.0, 1.0),
+                                                  child: Container(
+                                                    height: 20,
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                          0xFF7C3AED),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              4),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        SizedBox(
-                                          width: 110,
-                                          child: Text(
-                                            _money(p.revenue),
-                                            textAlign: TextAlign.right,
-                                            style: const TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600,
-                                                color: Color(0xFF7C3AED)),
+                                          const SizedBox(width: 12),
+                                          SizedBox(
+                                            width: 110,
+                                            child: Text(
+                                              _money(p.revenue),
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Color(0xFF7C3AED)),
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
                               ),
-                            ),
                             // Full table
-                            _productTableHeader(),
+                            if (!_compactReportRows) _productTableHeader(),
                             ..._topProducts
                                 .skip(_productsPage * _productsPageSize)
                                 .take(_productsPageSize)
@@ -4890,6 +5395,31 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Widget _productRow(int rank, TopProduct p) {
+    if (_compactReportRows) {
+      final l10n = AppLocalizations.of(context)!;
+      final byProfit = _rankProductsByProfit && !_hideCost;
+      return _expandableReportRecord(
+        '$rank. ${p.name}',
+        byProfit
+            ? '${l10n.reportsProfitLabel} · ${_money(p.profit)}'
+            : '${l10n.reportsNavRevenueLabel} · ${_money(p.revenue)}',
+        [
+          (
+            l10n.reportsUnitsSoldColumnLabel,
+            NumberFormat('#,##0.##').format(p.unitsSold)
+          ),
+          if (byProfit) (l10n.reportsNavRevenueLabel, _money(p.revenue)),
+          (l10n.reportsDiscountGivenColumnLabel, _money(p.discountGiven)),
+          if (!_hideCost) ...[
+            if (!byProfit) (l10n.reportsProfitLabel, _money(p.profit)),
+            (
+              l10n.reportsMarginColumnLabel,
+              '${p.marginPercent.toStringAsFixed(0)}%'
+            ),
+          ],
+        ],
+      );
+    }
     return Container(
       decoration: BoxDecoration(
           border: Border(
@@ -4934,23 +5464,24 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       fontSize: 13,
                       color: Theme.of(context).colorScheme.onSurfaceVariant))),
           if (!_hideCost) ...[
-          Expanded(
-              flex: 2,
-              child: Text(_money(p.profit),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: p.profit < 0
-                          ? const Color(0xFFDC2626)
-                          : const Color(0xFF16A34A)))),
-          Expanded(
-              flex: 1,
-              child: Text('${p.marginPercent.toStringAsFixed(0)}%',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant))),
+            Expanded(
+                flex: 2,
+                child: Text(_money(p.profit),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: p.profit < 0
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF16A34A)))),
+            Expanded(
+                flex: 1,
+                child: Text('${p.marginPercent.toStringAsFixed(0)}%',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color:
+                            Theme.of(context).colorScheme.onSurfaceVariant))),
           ],
         ],
       ),
@@ -4999,60 +5530,35 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Column(
-                  children: [
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsInventoryBlockedValueLabel,
-                                  _money(_inventorySummary.stockValue),
-                                  Theme.of(context).primaryColor,
-                                  Icons.warehouse_outlined)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsInventoryPotentialSaleValueLabel,
-                                  _money(_inventorySummary.retailValue),
-                                  const Color(0xFF7C3AED),
-                                  Icons.sell_outlined)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsInventoryLockedProfitLabel,
-                                  _money(_inventorySummary.lockedProfit),
-                                  _inventorySummary.lockedProfit < 0
-                                      ? const Color(0xFFDC2626)
-                                      : const Color(0xFF16A34A),
-                                  Icons.savings_outlined)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsInventoryTotalUnitsLabel,
-                                  _fmtInt.format(_inventorySummary.totalUnits),
-                                  const Color(0xFF0F766E),
-                                  Icons.inventory_2_outlined)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsInventoryProductCountLabel,
-                                  _fmtInt.format(_inventorySummary.productCount),
-                                  const Color(0xFF334155),
-                                  Icons.category_outlined)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                child: _reportCardGrid([
+                  _kpiCard(
+                      l10n.reportsInventoryBlockedValueLabel,
+                      _money(_inventorySummary.stockValue),
+                      Theme.of(context).primaryColor,
+                      Icons.warehouse_outlined),
+                  _kpiCard(
+                      l10n.reportsInventoryPotentialSaleValueLabel,
+                      _money(_inventorySummary.retailValue),
+                      const Color(0xFF7C3AED),
+                      Icons.sell_outlined),
+                  _kpiCard(
+                      l10n.reportsInventoryLockedProfitLabel,
+                      _money(_inventorySummary.lockedProfit),
+                      _inventorySummary.lockedProfit < 0
+                          ? const Color(0xFFDC2626)
+                          : const Color(0xFF16A34A),
+                      Icons.savings_outlined),
+                  _kpiCard(
+                      l10n.reportsInventoryTotalUnitsLabel,
+                      _fmtInt.format(_inventorySummary.totalUnits),
+                      const Color(0xFF0F766E),
+                      Icons.inventory_2_outlined),
+                  _kpiCard(
+                      l10n.reportsInventoryProductCountLabel,
+                      _fmtInt.format(_inventorySummary.productCount),
+                      const Color(0xFF334155),
+                      Icons.category_outlined),
+                ], wideColumns: 3),
               ),
               if (_inventorySummary.excludedCount > 0)
                 Padding(
@@ -5068,19 +5574,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
                       child: _cardTitle(
                         l10n.reportsInventoryBreakdownTitle,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
+                        trailing: Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
                           children: [
                             _exportBtn(l10n.reportsExportCsvLabel, () async {
                               final rows = await ref
                                   .read(reportRepositoryProvider)
                                   .getInventoryValuationRows(limit: null);
-                              final csv = ReportService
-                                  .exportInventoryValuationCsv(
+                              final csv =
+                                  ReportService.exportInventoryValuationCsv(
                                       rows, _inventorySummary);
-                              await _saveCsv(csv, 'inventory_valuation_$ts.csv');
+                              await _saveCsv(
+                                  csv, 'inventory_valuation_$ts.csv');
                             }),
-                            const SizedBox(width: 4),
                             _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
                                 () async {
                               final rows = await ref
@@ -5093,7 +5600,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                                 currencySymbol: _sym,
                                 showFooterBranding: _showFooterBranding,
                               );
-                              await _savePdf(bytes, 'inventory_valuation_$ts.pdf');
+                              await _savePdf(
+                                  bytes, 'inventory_valuation_$ts.pdf');
                             }),
                           ],
                         ),
@@ -5105,7 +5613,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                         child: _emptyState(l10n.reportsNoInventoryDataMessage),
                       )
                     else ...[
-                      _inventoryTableHeader(),
+                      if (!_compactReportRows) _inventoryTableHeader(),
                       ..._inventoryRows
                           .skip(_inventoryPage * _inventoryPageSize)
                           .take(_inventoryPageSize)
@@ -5168,6 +5676,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Widget _inventoryRow(InventoryValuationRow p) {
+    if (_compactReportRows) {
+      final l10n = AppLocalizations.of(context)!;
+      return _expandableReportRecord(
+        p.name,
+        '${l10n.reportsInventoryStockColumnLabel} · ${_fmtInt.format(p.stock)} ${p.unit}'
+            .trim(),
+        [
+          (
+            l10n.reportsInventoryPurchasePriceColumnLabel,
+            _money(p.purchasePrice)
+          ),
+          (l10n.reportsInventoryStockValueColumnLabel, _money(p.stockValue)),
+          (l10n.reportsInventorySaleValueColumnLabel, _money(p.retailValue)),
+        ],
+      );
+    }
     return Container(
       decoration: BoxDecoration(
           border: Border(
@@ -5246,36 +5770,39 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                             padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
                             child: _cardTitle(
                               l10n.reportsDailySalesProfitTitle,
-                              trailing: _hideCost ? null : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _exportBtn(l10n.reportsExportCsvLabel,
-                                      () async {
-                                    final csv =
-                                        ReportService.exportDailyReportCsv(
+                              trailing: _hideCost
+                                  ? null
+                                  : Wrap(
+                                      spacing: 4,
+                                      runSpacing: 4,
+                                      children: [
+                                        _exportBtn(l10n.reportsExportCsvLabel,
+                                            () async {
+                                          final csv = ReportService
+                                              .exportDailyReportCsv(_dailyLines,
+                                                  cashUpi: _cashUpi);
+                                          await _saveCsv(
+                                              csv, 'daily_report_$ts.csv');
+                                        }),
+                                        _exportBtn(
+                                            l10n.customerMgmtExportPdfMenuLabel,
+                                            () async {
+                                          final (from, to) = _dailyRange;
+                                          final bytes = await ReportService
+                                              .exportDailyReportPdf(
                                             _dailyLines,
-                                            cashUpi: _cashUpi);
-                                    await _saveCsv(csv, 'daily_report_$ts.csv');
-                                  }),
-                                  const SizedBox(width: 4),
-                                  _exportBtn(
-                                      l10n.customerMgmtExportPdfMenuLabel,
-                                      () async {
-                                    final (from, to) = _dailyRange;
-                                    final bytes = await ReportService
-                                        .exportDailyReportPdf(
-                                      _dailyLines,
-                                      currencySymbol: _sym,
-                                      showFooterBranding: _showFooterBranding,
-                                      dateRangeLabel:
-                                          '${_formatDate(from)} – ${_formatDate(to)}  •  $_currencyScopeLabel',
-                                      cashUpi: _cashUpi,
-                                    );
-                                    await _savePdf(
-                                        bytes, 'daily_report_$ts.pdf');
-                                  }),
-                                ],
-                              ),
+                                            currencySymbol: _sym,
+                                            showFooterBranding:
+                                                _showFooterBranding,
+                                            dateRangeLabel:
+                                                '${_formatDate(from)} – ${_formatDate(to)}  •  $_currencyScopeLabel',
+                                            cashUpi: _cashUpi,
+                                          );
+                                          await _savePdf(
+                                              bytes, 'daily_report_$ts.pdf');
+                                        }),
+                                      ],
+                                    ),
                             ),
                           ),
                           _rangeModeSelector(
@@ -5284,8 +5811,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                             month: _dailyMonth,
                             showToday: true,
                             onCustomTap: _pickDailyCustomRange,
-                            customRangeLabel:
-                                _dayRangeLabel(_dailyCustomFrom, _dailyCustomTo),
+                            customRangeLabel: _dayRangeLabel(
+                                _dailyCustomFrom, _dailyCustomTo),
                             onCustomClear: () {
                               if (!mounted) return;
                               setState(() {
@@ -5324,11 +5851,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                                 runSpacing: 8,
                                 children: [
                                   for (final (v, label) in [
-                                    (_DailyView.all,
-                                        l10n.invoiceMgmtStatusAllLabel),
+                                    (
+                                      _DailyView.all,
+                                      l10n.invoiceMgmtStatusAllLabel
+                                    ),
                                     (_DailyView.invoices, l10n.navInvoices),
-                                    (_DailyView.exchanges,
-                                        l10n.reportsTransactionsLabel),
+                                    (
+                                      _DailyView.exchanges,
+                                      l10n.reportsTransactionsLabel
+                                    ),
                                   ])
                                     _rangeModeChip(label, _dailyView == v, () {
                                       if (!mounted) return;
@@ -5348,7 +5879,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                                   l10n.reportsNoSalesInPeriodMessage),
                             )
                           else ...[
-                            _dailyTableHeader(),
+                            if (!_compactReportRows) _dailyTableHeader(),
                             for (var i = _dailyPage * _dailyPageSize;
                                 i < lines.length &&
                                     i < (_dailyPage + 1) * _dailyPageSize;
@@ -5648,6 +6179,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       _invoiceFilter = _InvoiceFilter.all;
       _invoicePage = 0;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tab = _invoiceStatusTabKey.currentContext;
+      if (tab != null) {
+        Scrollable.ensureVisible(tab, duration: const Duration(milliseconds: 200));
+      }
+    });
     _loadTab(6);
   }
 
@@ -5660,6 +6197,38 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final ex = l.exchange;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final profit = ex ? d.serviceIncome : d.profit;
+    if (_compactReportRows) {
+      return _reportRecord(
+        _formatStoredDate(d.date),
+        [
+          (
+            _cashUpi ? l10n.reportsCountColumnLabel : l10n.navInvoices,
+            _fmtInt.format(ex ? d.exchangeCount : d.invoiceCount)
+          ),
+          if (!ex) (l10n.reportsSalesColumnLabel, _money(d.billed)),
+          if (!_hideCost) ...[
+            if (!ex) (l10n.reportsCogsColumnLabel, _money(d.cogs)),
+            (l10n.reportsProfitLabel, _money(profit)),
+            if (!ex)
+              (
+                l10n.reportsMarginColumnLabel,
+                '${d.marginPercent.toStringAsFixed(0)}%'
+              ),
+          ],
+          if (_cashUpi) ...[
+            (l10n.cashExchangeCashLabel, _money(ex ? d.cash : d.paidCash)),
+            (l10n.cashExchangeUpiBankLabel, _money(ex ? d.upiBank : d.paidUpi)),
+          ],
+        ],
+        subtitle: _cashUpi
+            ? (ex ? l10n.reportsCashExchangeTypeLabel : l10n.navInvoices)
+            : null,
+        onTap: ex || d.invoiceCount == 0
+            ? null
+            : () => _openDayInInvoiceStatus(d.date),
+        highlighted: ex,
+      );
+    }
     Widget cell(int flex, String text, {Color? color, bool bold = false}) =>
         Expanded(
             flex: flex,
@@ -5719,7 +6288,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               cell(1, ex ? '—' : '${d.marginPercent.toStringAsFixed(0)}%'),
             ],
             if (_cashUpi)
-              for (final v in ex ? [d.cash, d.upiBank] : [d.paidCash, d.paidUpi])
+              for (final v
+                  in ex ? [d.cash, d.upiBank] : [d.paidCash, d.paidUpi])
                 cell(2, _money(v), color: signed(v), bold: true),
           ],
         ),
@@ -5875,45 +6445,46 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       if (days.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 20),
-                          child: _emptyState(
-                              l10n.reportsCollectionsEmptyMessage),
+                          child:
+                              _emptyState(l10n.reportsCollectionsEmptyMessage),
                         )
                       else ...[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 8),
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                  flex: 2,
-                                  child: _TableHead(l10n.invoiceMgmtColDate)),
-                              Expanded(
-                                  flex: 1,
-                                  child: _TableHead(
-                                      l10n.reportsCountColumnLabel,
-                                      right: true)),
-                              Expanded(
-                                  flex: 2,
-                                  child: _TableHead(
-                                      l10n.reportsCollectionsReceivedLabel,
-                                      right: true)),
-                              Expanded(
-                                  flex: 2,
-                                  child: _TableHead(
-                                      l10n.reportsCollectionsRefundsLabel,
-                                      right: true)),
-                              Expanded(
-                                  flex: 2,
-                                  child: _TableHead(
-                                      l10n.reportsCollectionsNetLabel,
-                                      right: true)),
-                              const SizedBox(width: 28),
-                            ],
+                        if (!_compactReportRows)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 8),
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                    flex: 2,
+                                    child: _TableHead(l10n.invoiceMgmtColDate)),
+                                Expanded(
+                                    flex: 1,
+                                    child: _TableHead(
+                                        l10n.reportsCountColumnLabel,
+                                        right: true)),
+                                Expanded(
+                                    flex: 2,
+                                    child: _TableHead(
+                                        l10n.reportsCollectionsReceivedLabel,
+                                        right: true)),
+                                Expanded(
+                                    flex: 2,
+                                    child: _TableHead(
+                                        l10n.reportsCollectionsRefundsLabel,
+                                        right: true)),
+                                Expanded(
+                                    flex: 2,
+                                    child: _TableHead(
+                                        l10n.reportsCollectionsNetLabel,
+                                        right: true)),
+                                const SizedBox(width: 28),
+                              ],
+                            ),
                           ),
-                        ),
                         for (final d in days)
                           _collectionDayRow(d, byDay[d.date] ?? const []),
                       ],
@@ -5929,6 +6500,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final rows = _writeOffs ?? const <WriteOffRow>[];
     double sum(double Function(WriteOffRow) f) =>
         rows.fold(0.0, (a, r) => a + f(r));
+    final summaryCards = [
+      _kpiCard(l10n.paymentWrittenOffLabel, _money(sum((r) => r.writtenOff)),
+          orange, Icons.money_off,
+          outlined: true),
+      _kpiCard(l10n.reportsCountColumnLabel, _fmtInt.format(rows.length),
+          const Color(0xFF7C3AED), Icons.receipt_outlined,
+          outlined: true),
+    ];
     Widget cell(int flex, String text,
             {Color? color, bool bold = false, bool right = true}) =>
         Expanded(
@@ -5998,107 +6577,138 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       else ...[
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                          child: Wrap(spacing: 12, runSpacing: 12, children: [
-                            SizedBox(
-                                width: 220,
-                                child: IntrinsicHeight(
-                                    child: _kpiCard(
-                                        l10n.paymentWrittenOffLabel,
-                                        _money(sum((r) => r.writtenOff)),
-                                        orange,
-                                        Icons.money_off,
-                                        outlined: true))),
-                            SizedBox(
-                                width: 160,
-                                child: IntrinsicHeight(
-                                    child: _kpiCard(
-                                        l10n.reportsCountColumnLabel,
-                                        _fmtInt.format(rows.length),
-                                        const Color(0xFF7C3AED),
-                                        Icons.receipt_outlined,
-                                        outlined: true))),
-                          ]),
+                          child: _compactReportRows
+                              ? _reportCardGrid(summaryCards, wideColumns: 2)
+                              : Wrap(spacing: 12, runSpacing: 12, children: [
+                                  SizedBox(
+                                      width: 220,
+                                      child: IntrinsicHeight(
+                                          child: summaryCards[0])),
+                                  SizedBox(
+                                      width: 160,
+                                      child: IntrinsicHeight(
+                                          child: summaryCards[1])),
+                                ]),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 8),
-                          color: scheme.surfaceContainerHighest,
-                          child: Row(children: [
-                            Expanded(
-                                flex: 2,
-                                child: _TableHead(
-                                    l10n.reportsWrittenOffDateLabel)),
-                            Expanded(
-                                flex: 2,
-                                child: _TableHead(l10n.reportsInvoiceIdLabel)),
-                            Expanded(
-                                flex: 3,
-                                child: _TableHead(l10n.labelCustomer)),
-                            Expanded(
-                                flex: 2,
-                                child: _TableHead(l10n.fieldTotalLabel,
-                                    right: true)),
-                            Expanded(
-                                flex: 2,
-                                child: _TableHead(l10n.paymentStatusPaid,
-                                    right: true)),
-                            Expanded(
-                                flex: 2,
-                                child: _TableHead(l10n.paymentWrittenOffLabel,
-                                    right: true)),
-                            const SizedBox(width: 16),
-                            Expanded(
-                                flex: 3,
-                                child: _TableHead(l10n.returnReasonLabel)),
-                          ]),
-                        ),
-                        for (final r in rows)
-                          line([
-                            cell(2, _formatStoredDate(r.date), right: false),
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('#${r.invoiceNumber}',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          fontFamily: 'monospace',
-                                          color: scheme.onSurface)),
-                                  Text(
-                                      l10n.reportsCollectionsBillDateLabel(
-                                          _formatStoredDate(r.invoiceDate)),
-                                      style: TextStyle(
-                                          fontSize: 11,
-                                          color: scheme.onSurfaceVariant)),
-                                ],
-                              ),
+                        if (_compactReportRows) ...[
+                          for (final row in rows)
+                            _expandableReportRecord(
+                              '#${row.invoiceNumber} · ${row.customerName}',
+                              '${_formatStoredDate(row.date)} · ${l10n.paymentWrittenOffLabel} ${_money(row.writtenOff)}',
+                              [
+                                (
+                                  l10n.invoiceMgmtColDate,
+                                  _formatStoredDate(row.invoiceDate)
+                                ),
+                                (l10n.fieldTotalLabel, _money(row.total)),
+                                (l10n.paymentStatusPaid, _money(row.paid)),
+                                (
+                                  l10n.returnReasonLabel,
+                                  row.reason.isEmpty ? '—' : row.reason
+                                ),
+                              ],
                             ),
-                            cell(3, r.customerName,
-                                color: scheme.onSurface, right: false),
-                            cell(2, _money(r.total)),
-                            cell(2, _money(r.paid),
-                                color: const Color(0xFF16A34A)),
-                            cell(2, _money(r.writtenOff),
+                          _reportRecord(
+                              l10n.reportsTotalRowLabel,
+                              [
+                                (
+                                  l10n.fieldTotalLabel,
+                                  _money(sum((r) => r.total))
+                                ),
+                                (
+                                  l10n.paymentStatusPaid,
+                                  _money(sum((r) => r.paid))
+                                ),
+                                (
+                                  l10n.paymentWrittenOffLabel,
+                                  _money(sum((r) => r.writtenOff))
+                                ),
+                              ],
+                              highlighted: true),
+                        ] else ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 8),
+                            color: scheme.surfaceContainerHighest,
+                            child: Row(children: [
+                              Expanded(
+                                  flex: 2,
+                                  child: _TableHead(
+                                      l10n.reportsWrittenOffDateLabel)),
+                              Expanded(
+                                  flex: 2,
+                                  child:
+                                      _TableHead(l10n.reportsInvoiceIdLabel)),
+                              Expanded(
+                                  flex: 3,
+                                  child: _TableHead(l10n.labelCustomer)),
+                              Expanded(
+                                  flex: 2,
+                                  child: _TableHead(l10n.fieldTotalLabel,
+                                      right: true)),
+                              Expanded(
+                                  flex: 2,
+                                  child: _TableHead(l10n.paymentStatusPaid,
+                                      right: true)),
+                              Expanded(
+                                  flex: 2,
+                                  child: _TableHead(l10n.paymentWrittenOffLabel,
+                                      right: true)),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                  flex: 3,
+                                  child: _TableHead(l10n.returnReasonLabel)),
+                            ]),
+                          ),
+                          for (final r in rows)
+                            line([
+                              cell(2, _formatStoredDate(r.date), right: false),
+                              Expanded(
+                                flex: 2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('#${r.invoiceNumber}',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            fontFamily: 'monospace',
+                                            color: scheme.onSurface)),
+                                    Text(
+                                        l10n.reportsCollectionsBillDateLabel(
+                                            _formatStoredDate(r.invoiceDate)),
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            color: scheme.onSurfaceVariant)),
+                                  ],
+                                ),
+                              ),
+                              cell(3, r.customerName,
+                                  color: scheme.onSurface, right: false),
+                              cell(2, _money(r.total)),
+                              cell(2, _money(r.paid),
+                                  color: const Color(0xFF16A34A)),
+                              cell(2, _money(r.writtenOff),
+                                  color: orange, bold: true),
+                              const SizedBox(width: 16),
+                              cell(3, r.reason.isEmpty ? '—' : r.reason,
+                                  right: false),
+                            ]),
+                          line([
+                            cell(2, l10n.reportsTotalRowLabel,
+                                color: scheme.onSurface,
+                                bold: true,
+                                right: false),
+                            const Spacer(flex: 5),
+                            cell(2, _money(sum((r) => r.total)), bold: true),
+                            cell(2, _money(sum((r) => r.paid)),
+                                color: const Color(0xFF16A34A), bold: true),
+                            cell(2, _money(sum((r) => r.writtenOff)),
                                 color: orange, bold: true),
                             const SizedBox(width: 16),
-                            cell(3, r.reason.isEmpty ? '—' : r.reason,
-                                right: false),
-                          ]),
-                        line([
-                          cell(2, l10n.reportsTotalRowLabel,
-                              color: scheme.onSurface, bold: true,
-                              right: false),
-                          const Spacer(flex: 5),
-                          cell(2, _money(sum((r) => r.total)), bold: true),
-                          cell(2, _money(sum((r) => r.paid)),
-                              color: const Color(0xFF16A34A), bold: true),
-                          cell(2, _money(sum((r) => r.writtenOff)),
-                              color: orange, bold: true),
-                          const SizedBox(width: 16),
-                          const Spacer(flex: 3),
-                        ], bg: scheme.surfaceContainerHighest),
+                            const Spacer(flex: 3),
+                          ], bg: scheme.surfaceContainerHighest),
+                        ],
                       ],
                     ],
                   ),
@@ -6110,6 +6720,36 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final l10n = AppLocalizations.of(context)!;
     final scheme = Theme.of(context).colorScheme;
     final open = _colOpenDays.contains(d.date);
+    if (_compactReportRows) {
+      return _expandableReportRecord(
+        _formatStoredDate(d.date),
+        '${l10n.reportsCollectionsNetLabel} · ${_money(d.net)}',
+        [
+          (l10n.reportsCountColumnLabel, _fmtInt.format(d.count)),
+          (l10n.reportsCollectionsReceivedLabel, _money(d.received)),
+          (l10n.reportsCollectionsRefundsLabel, _money(d.refunds)),
+          for (final entry in d.byMethod.entries)
+            (paymentMethodLabel(l10n, entry.key), _money(entry.value)),
+        ],
+        key: PageStorageKey('collection-${d.date}'),
+        related: [
+          for (final p in payments)
+            _reportRecord(
+              [
+                if (p.invoiceNumber.isNotEmpty) '#${p.invoiceNumber}',
+                if (p.customerName.isNotEmpty) p.customerName,
+              ].join(' · '),
+              [(paymentMethodLabel(l10n, p.method), _money(p.amount))],
+              subtitle: [
+                if (p.receiptNumber.isNotEmpty) p.receiptNumber,
+                if (p.isEarlierBill)
+                  l10n.reportsCollectionsBillDateLabel(
+                      _formatStoredDate(p.invoiceDate)),
+              ].join(' · '),
+            ),
+        ],
+      );
+    }
     Widget cell(int flex, String text, {Color? color, bool bold = false}) =>
         Expanded(
             flex: flex,
@@ -6140,8 +6780,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     Expanded(
                         flex: 2,
                         child: Text(_formatStoredDate(d.date),
-                            style:
-                                TextStyle(fontSize: 13, color: scheme.onSurface))),
+                            style: TextStyle(
+                                fontSize: 13, color: scheme.onSurface))),
                     cell(1, _fmtInt.format(d.count)),
                     cell(2, _money(d.received),
                         color: const Color(0xFF16A34A), bold: true),
@@ -6250,36 +6890,23 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                      child: IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsQuotationsIssuedLabel,
-                                  _fmtInt.format(q.quotationsIssued),
-                                  const Color(0xFF0284C7),
-                                  Icons.request_quote_outlined),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsInvoicesInPeriodLabel,
-                                  _fmtInt.format(q.invoicesInPeriod),
-                                  const Color(0xFF16A34A),
-                                  Icons.receipt_outlined),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _kpiCard(
-                                  l10n.reportsConversionRateLabel,
-                                  '${q.conversionRate.toStringAsFixed(1)}%',
-                                  const Color(0xFF7C3AED),
-                                  Icons.trending_up),
-                            ),
-                          ],
-                        ),
-                      ),
+                      child: _reportCardGrid([
+                        _kpiCard(
+                            l10n.reportsQuotationsIssuedLabel,
+                            _fmtInt.format(q.quotationsIssued),
+                            const Color(0xFF0284C7),
+                            Icons.request_quote_outlined),
+                        _kpiCard(
+                            l10n.reportsInvoicesInPeriodLabel,
+                            _fmtInt.format(q.invoicesInPeriod),
+                            const Color(0xFF16A34A),
+                            Icons.receipt_outlined),
+                        _kpiCard(
+                            l10n.reportsConversionRateLabel,
+                            '${q.conversionRate.toStringAsFixed(1)}%',
+                            const Color(0xFF7C3AED),
+                            Icons.trending_up),
+                      ], wideColumns: 3),
                     ),
                     _sectionCard(
                       child: Column(
@@ -6358,14 +6985,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                         size: 14,
                         color: Theme.of(context).colorScheme.onSurfaceVariant),
                     const SizedBox(width: 6),
-                    Text(
-                        l10n.reportsShowingInvoicesDatedLabel(
-                            _invoiceStatusRangeLabel),
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
+                    Expanded(
+                      child: Text(
+                          l10n.reportsShowingInvoicesDatedLabel(
+                              _invoiceStatusRangeLabel),
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant)),
+                    ),
                   ],
                 ),
               ),
@@ -6377,13 +7006,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       const Icon(Icons.event,
                           size: 16, color: Color(0xFF1D4ED8)),
                       const SizedBox(width: 6),
-                      Text(
-                          l10n.reportsFilteredToDateLabel(
-                              _formatDate(_invoiceExactDay!)),
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF1D4ED8))),
+                      Expanded(
+                        child: Text(
+                            l10n.reportsFilteredToDateLabel(
+                                _formatDate(_invoiceExactDay!)),
+                            style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1D4ED8))),
+                      ),
                       TextButton(
                         onPressed: () {
                           if (!mounted) return;
@@ -6420,47 +7051,33 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               // KPI summary row
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                          child: _kpiCard(
-                              l10n.reportsTotalInvoicesLabel,
-                              _fmtInt.format(_invoiceList.length),
-                              Theme.of(context).primaryColor,
-                              Icons.receipt_long_outlined)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: _kpiCard(
-                              l10n.paymentStatusPaid,
-                              _fmtInt.format(_invoiceCount('Paid')),
-                              const Color(0xFF16A34A),
-                              Icons.check_circle_outline)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: _kpiCard(
-                              l10n.paymentStatusPartial,
-                              _fmtInt.format(_invoiceCount('Partial')),
-                              const Color(0xFFF59E0B),
-                              Icons.timelapse_outlined)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: _kpiCard(
-                              l10n.paymentStatusUnpaid,
-                              _fmtInt.format(_invoiceCount('Unpaid')),
-                              Theme.of(context).colorScheme.onSurfaceVariant,
-                              Icons.remove_circle_outline)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: _kpiCard(
-                              l10n.dashboardOverdueSectionTitle,
-                              _fmtInt.format(_overdueCount),
-                              const Color(0xFFDC2626),
-                              Icons.warning_amber_outlined)),
-                    ],
-                  ),
-                ),
+                child: _reportCardGrid([
+                  _kpiCard(
+                      l10n.reportsTotalInvoicesLabel,
+                      _fmtInt.format(_invoiceList.length),
+                      Theme.of(context).primaryColor,
+                      Icons.receipt_long_outlined),
+                  _kpiCard(
+                      l10n.paymentStatusPaid,
+                      _fmtInt.format(_invoiceCount('Paid')),
+                      const Color(0xFF16A34A),
+                      Icons.check_circle_outline),
+                  _kpiCard(
+                      l10n.paymentStatusPartial,
+                      _fmtInt.format(_invoiceCount('Partial')),
+                      const Color(0xFFF59E0B),
+                      Icons.timelapse_outlined),
+                  _kpiCard(
+                      l10n.paymentStatusUnpaid,
+                      _fmtInt.format(_invoiceCount('Unpaid')),
+                      Theme.of(context).colorScheme.onSurfaceVariant,
+                      Icons.remove_circle_outline),
+                  _kpiCard(
+                      l10n.dashboardOverdueSectionTitle,
+                      _fmtInt.format(_overdueCount),
+                      const Color(0xFFDC2626),
+                      Icons.warning_amber_outlined),
+                ], wideColumns: 5),
               ),
               // Table card
               _sectionCard(
@@ -6471,27 +7088,28 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     // Header row: filter chips + export
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                      child: Row(
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
                         children: [
-                          Expanded(
-                            child: Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final f in _InvoiceFilter.values)
-                                  _filterChip(f),
-                              ],
-                            ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              for (final f in _InvoiceFilter.values)
+                                _filterChip(f),
+                            ],
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
                             children: [
                               _exportBtn(l10n.reportsExportCsvLabel, () async {
-                                final csv = ReportService
-                                    .exportInvoiceStatusCsv(filtered);
-                                await _saveCsv(
-                                    csv, 'invoice_status_$ts.csv');
+                                final csv =
+                                    ReportService.exportInvoiceStatusCsv(
+                                        filtered);
+                                await _saveCsv(csv, 'invoice_status_$ts.csv');
                               }),
-                              const SizedBox(width: 4),
                               _exportBtn(l10n.customerMgmtExportPdfMenuLabel,
                                   () async {
                                 final filterName = switch (_invoiceFilter) {
@@ -6505,16 +7123,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                                   _InvoiceFilter.overdue =>
                                     l10n.dashboardOverdueSectionTitle,
                                 };
-                                final bytes = await ReportService
-                                    .exportInvoiceStatusPdf(
+                                final bytes =
+                                    await ReportService.exportInvoiceStatusPdf(
                                   filtered,
                                   currencySymbol: _sym,
                                   showFooterBranding: _showFooterBranding,
                                   dateRangeLabel:
                                       '$_invoiceStatusRangeLabel  •  $filterName  •  $_currencyScopeLabel',
                                 );
-                                await _savePdf(
-                                    bytes, 'invoice_status_$ts.pdf');
+                                await _savePdf(bytes, 'invoice_status_$ts.pdf');
                               }),
                             ],
                           ),
@@ -6522,7 +7139,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       ),
                     ),
                     // Table header
-                    _invoiceStatusHeader(),
+                    if (!_compactReportRows) _invoiceStatusHeader(),
                     // Rows
                     if (filtered.isEmpty)
                       Padding(
@@ -6643,6 +7260,26 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Widget _invoiceStatusRow(int rank, InvoiceStatusRow r) {
+    if (_compactReportRows) {
+      final l10n = AppLocalizations.of(context)!;
+      final status = _statusDisplayLabel(r.status);
+      return _reportRecord(
+        r.customerName,
+        [
+          (l10n.reportsInvoiceIdLabel, r.id),
+          (
+            l10n.invoiceMgmtColStatus,
+            r.isOverdue
+                ? '$status · ${l10n.dashboardOverdueSectionTitle}'
+                : status
+          ),
+          (l10n.fieldTotalLabel, _money(r.total)),
+          (l10n.paymentStatusPaid, _money(r.paid)),
+          (l10n.dashboardOutstandingLabel, _money(r.outstanding)),
+        ],
+        subtitle: '#$rank · ${_formatStoredDate(r.date)}',
+      );
+    }
     final statusColor = _statusColors[r.status] ??
         Theme.of(context).colorScheme.onSurfaceVariant;
     return Container(

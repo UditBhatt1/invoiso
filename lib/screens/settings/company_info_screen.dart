@@ -553,830 +553,803 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
           ),
         ],
       ),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── Left panel ──────────────────────────────────────────────
-          SizedBox(
-            width: 240,
-            child: Container(
-              color: Theme.of(context).colorScheme.surfaceContainer,
-              child: Column(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        children: [
-                          const SizedBox(height: 8),
-                          _sectionLabel(l10n.companyInfoLogoSectionLabel),
-                          const SizedBox(height: 16),
-                          GestureDetector(
-                            onTap: _pickLogo,
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                width: 180,
-                                height: 180,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  border: Border.all(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .outlineVariant,
-                                      width: 2),
-                                  borderRadius: BorderRadius.circular(
-                                      AppBorderRadius.xsmall),
-                                ),
-                                child: logoContent,
-                              ),
-                            ),
-                          ),
-                          if (_selectedLogoFile != null ||
-                              _base64Logo != null) ...[
-                            const SizedBox(height: 8),
-                            TextButton.icon(
-                              onPressed: _clearLogo,
-                              icon: const Icon(Icons.delete_outline,
-                                  size: 16, color: Colors.red),
-                              label: Text(l10n.companyInfoRemoveLogoButton,
-                                  style: const TextStyle(
-                                      color: Colors.red, fontSize: 13)),
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(l10n.companyInfoShowOnPdfLabel,
-                                  style: TextStyle(
-                                      fontSize: AppFontSize.xsmall,
-                                      color: CompanyInfoScreenColors
-                                          .sectionHeadingColor)),
-                              _pdfVisibilityToggle(_showLogo,
-                                  (val) => setState(() => _showLogo = val)),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          // Live company name preview
-                          ValueListenableBuilder(
-                            valueListenable: nameController,
-                            builder: (_, value, __) {
-                              final name = value.text.trim();
-                              if (name.isEmpty) return const SizedBox.shrink();
-                              return Text(
-                                name,
-                                style: const TextStyle(
-                                  fontSize: AppFontSize.large,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            l10n.companyInfoLogoRequirementsHint,
-                            style: TextStyle(
-                              fontSize: AppFontSize.xsmall,
-                              color:
-                                  CompanyInfoScreenColors.sectionHeadingColor,
-                              height: 1.6,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  // Save button pinned at bottom
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: _isSaving ? null : _saveCompanyInfo,
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.save_rounded),
-                        label: Text(_isSaving
-                            ? l10n.createInvoiceSavingEllipsisLabel
-                            : l10n.actionSave),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(AppBorderRadius.small),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          VerticalDivider(
-              width: 1, color: Theme.of(context).colorScheme.outlineVariant),
-
-          // ── Right: scrollable form ───────────────────────────────────
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(vertical: 28),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 800;
+          final logo = _buildLogoSection(logoContent);
+          final save = _buildSaveButton();
+          final form = _buildCompanyForm(compact: compact);
+          if (compact) {
+            return Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionLabel(l10n.companyInfoDetailsSectionLabel),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildField(
-                                controller: nameController,
-                                label: l10n.onboardingCompanyNameLabel,
-                                icon: Icons.business_rounded,
-                                maxLength: 50,
-                                trailing: _pdfVisibilityToggle(
-                                    _showCompanyName,
-                                    (val) =>
-                                        setState(() => _showCompanyName = val)),
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: _buildField(
-                                controller: gstinController,
-                                label: (_selectedCountry == 'India' ||
-                                        _selectedCountry.isEmpty)
-                                    ? l10n.fieldGstinLabel
-                                    : _selectedCountry == 'Nepal'
-                                        ? l10n.fieldVatRegNoLabel
-                                        : l10n.fieldTaxVatNoLabel,
-                                icon: Icons.receipt_long_rounded,
-                                maxLength: 50,
-                                trailing: _pdfVisibilityToggle(_showTaxId,
-                                    (val) => setState(() => _showTaxId = val)),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildField(
-                                controller: panController,
-                                label: (_selectedCountry == 'India' ||
-                                        _selectedCountry == 'Nepal' ||
-                                        _selectedCountry.isEmpty)
-                                    ? l10n.fieldPanLabel
-                                    : l10n.fieldTinLabel,
-                                icon: Icons.credit_card_rounded,
-                                maxLength: 20,
-                                hint: (_selectedCountry == 'India' ||
-                                        _selectedCountry.isEmpty)
-                                    ? 'ABCDE1234F'
-                                    : _selectedCountry == 'Nepal'
-                                        ? '123456789'
-                                        : null,
-                                trailing: _pdfVisibilityToggle(_showPan,
-                                    (val) => setState(() => _showPan = val)),
-                              ),
-                            ),
-                            // FSSAI (Indian food-business license) has no
-                            // equivalent outside India — only shown there.
-                            if (_selectedCountry == 'India' ||
-                                _selectedCountry.isEmpty) ...[
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: _buildField(
-                                  controller: fssaiController,
-                                  label: l10n.companyInfoFssaiCodeLabel,
-                                  icon: Icons.verified_rounded,
-                                  maxLength: 14,
-                                  hint: '12345678901234',
-                                  trailing: _pdfVisibilityToggle(_showFssai,
-                                      (val) =>
-                                          setState(() => _showFssai = val)),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: _buildCountryField()),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: _buildField(
-                                controller: phoneController,
-                                label: l10n.fieldPhoneLabel,
-                                icon: Icons.phone_rounded,
-                                maxLength: 60,
-                                keyboardType: TextInputType.phone,
-                                hint: '+91 9876543210',
-                                helper: l10n.companyInfoPhoneHelperText,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                      RegExp(r'[0-9+\s\-()\,]')),
-                                ],
-                                trailing: _pdfVisibilityToggle(_showPhone,
-                                    (val) => setState(() => _showPhone = val)),
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: _buildField(
-                                controller: emailController,
-                                label: l10n.fieldEmailLabel,
-                                icon: Icons.email_rounded,
-                                maxLength: 100,
-                                keyboardType: TextInputType.emailAddress,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                      RegExp(r'[a-zA-Z0-9@._\-]')),
-                                ],
-                                trailing: _pdfVisibilityToggle(_showEmail,
-                                    (val) => setState(() => _showEmail = val)),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        _buildField(
-                          controller: websiteController,
-                          label: l10n.fieldWebsiteLabel,
-                          icon: Icons.language_rounded,
-                          maxLength: 100,
-                          keyboardType: TextInputType.url,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                                RegExp(r'[a-zA-Z0-9:/.%-]')),
-                          ],
-                          trailing: _pdfVisibilityToggle(_showWebsite,
-                              (val) => setState(() => _showWebsite = val)),
-                        ),
-                        const SizedBox(height: 16),
-                        _buildField(
-                          controller: addressController,
-                          label: l10n.fieldAddressLabel,
-                          icon: Icons.location_on_rounded,
-                          maxLength: 100,
-                          maxLines: 3,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.open_in_full, size: 18),
-                                tooltip: l10n.tooltipEditInLargerView,
-                                onPressed: () => _editLongTextDialog(
-                                  title: l10n.fieldAddressLabel,
-                                  controller: addressController,
-                                  maxLength: 100,
-                                ),
-                              ),
-                              _pdfVisibilityToggle(_showAddress,
-                                  (val) => setState(() => _showAddress = val)),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 32),
-                        _sectionLabel(l10n.companyInfoBusinessTypeSectionLabel),
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color:
-                                Theme.of(context).colorScheme.surfaceContainer,
-                            borderRadius:
-                                BorderRadius.circular(AppBorderRadius.xsmall),
-                            border: Border.all(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .outlineVariant),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.category_outlined,
-                                      color: Theme.of(context).primaryColor),
-                                  const SizedBox(width: 12),
-                                  Text(l10n.companyInfoBusinessTypeTitle,
-                                      style: const TextStyle(fontSize: 16)),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                l10n.companyInfoBusinessTypeSubtitle,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant),
-                              ),
-                              const SizedBox(height: 12),
-                              SegmentedButton<BusinessType>(
-                                segments: [
-                                  ButtonSegment(
-                                    value: BusinessType.product,
-                                    label: Text(l10n.labelProduct),
-                                    icon: const Icon(Icons.inventory_2_outlined,
-                                        size: 16),
-                                  ),
-                                  ButtonSegment(
-                                    value: BusinessType.service,
-                                    label: Text(l10n.labelService),
-                                    icon: const Icon(
-                                        Icons.design_services_outlined,
-                                        size: 16),
-                                  ),
-                                  ButtonSegment(
-                                    value: BusinessType.both,
-                                    label: Text(l10n.labelBoth),
-                                    icon: const Icon(Icons.all_inclusive,
-                                        size: 16),
-                                  ),
-                                ],
-                                selected: {_businessType},
-                                onSelectionChanged: (val) =>
-                                    setState(() => _businessType = val.first),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 32),
-                        _sectionLabel(
-                            l10n.companyInfoPaymentSettingsSectionLabel),
-                        const SizedBox(height: 16),
-                        Container(
-                          decoration: BoxDecoration(
-                            color:
-                                Theme.of(context).colorScheme.surfaceContainer,
-                            borderRadius:
-                                BorderRadius.circular(AppBorderRadius.xsmall),
-                            border: Border.all(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .outlineVariant),
-                          ),
-                          child: SwitchListTile(
-                            title: Text(l10n.companyInfoShowQrToggleTitle),
-                            subtitle: Text(
-                              l10n.companyInfoShowQrToggleSubtitle,
-                              style:
-                                  const TextStyle(fontSize: AppFontSize.small),
-                            ),
-                            value: _showUpiQr,
-                            onChanged: (val) =>
-                                setState(() => _showUpiQr = val),
-                            activeColor: primaryColor,
-                            secondary: Icon(
-                              Icons.payment_rounded,
-                              color: _showUpiQr
-                                  ? primaryColor
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SegmentedButton<String>(
-                          segments: [
-                            ButtonSegment(
-                              value: 'upi',
-                              label: Text(l10n.paymentQrSourceUpi),
-                              icon: const Icon(Icons.qr_code_rounded, size: 16),
-                            ),
-                            ButtonSegment(
-                              value: 'image',
-                              label: Text(l10n.paymentQrSourceImage),
-                              icon: const Icon(Icons.image_outlined, size: 16),
-                            ),
-                          ],
-                          selected: {_paymentQrSource},
-                          onSelectionChanged: (val) =>
-                              setState(() => _paymentQrSource = val.first),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _paymentQrSource == 'upi'
-                              ? l10n.paymentQrSourceUpiHelp
-                              : l10n.paymentQrSourceHelp,
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 20),
-                        if (_paymentQrSource == 'upi')
-                        _sectionLabel(l10n.companyInfoUpiAccountsSectionLabel),
-                        if (_paymentQrSource == 'upi')
-                        const SizedBox(height: 10),
-                        if (_paymentQrSource == 'upi')
-                        ..._upiControllers.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final row = entry.value;
-                          final isDefault = index == _defaultUpiIndex;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Row(
-                              children: [
-                                // Default star
-                                Tooltip(
-                                  message: isDefault
-                                      ? l10n.dashboardLayoutDefaultTitle
-                                      : l10n.companyInfoSetAsDefaultTooltip,
-                                  child: IconButton(
-                                    icon: Icon(
-                                      isDefault
-                                          ? Icons.star_rounded
-                                          : Icons.star_outline_rounded,
-                                      color: isDefault
-                                          ? Colors.amber[700]
-                                          : Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                    ),
-                                    onPressed: () => setState(
-                                        () => _defaultUpiIndex = index),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 160,
-                                  child: _buildField(
-                                    controller: row.label,
-                                    label: l10n.fieldLabelLabel,
-                                    icon: Icons.label_outline_rounded,
-                                    hint: l10n.companyInfoHintExampleBankName,
-                                    maxLength: 40,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _buildField(
-                                    controller: row.id,
-                                    label: l10n.companyInfoUpiIdLabel,
-                                    icon: Icons.qr_code_rounded,
-                                    hint: 'yourname@bankname',
-                                    maxLength: 100,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  tooltip: l10n.tooltipRemove,
-                                  icon: const Icon(Icons.remove_circle_outline,
-                                      color: Colors.redAccent),
-                                  onPressed: () {
-                                    setState(() {
-                                      _upiControllers[index].label.dispose();
-                                      _upiControllers[index].id.dispose();
-                                      _upiControllers.removeAt(index);
-                                      if (_defaultUpiIndex == index) {
-                                        _defaultUpiIndex = null;
-                                      } else if (_defaultUpiIndex != null &&
-                                          _defaultUpiIndex! > index) {
-                                        _defaultUpiIndex =
-                                            _defaultUpiIndex! - 1;
-                                      }
-                                    });
-                                  },
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                        if (_paymentQrSource == 'upi')
-                        const SizedBox(height: 4),
-                        if (_paymentQrSource == 'upi')
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () {
-                              setState(() {
-                                _upiControllers.add((
-                                  label: TextEditingController(),
-                                  id: TextEditingController(),
-                                ));
-                              });
-                            },
-                            icon: Icon(Icons.add_circle_outline,
-                                color: primaryColor, size: 18),
-                            label: Text(l10n.companyInfoAddUpiAccountButton,
-                                style: TextStyle(color: primaryColor)),
-                          ),
-                        ),
-                        if (_paymentQrSource == 'image') ...[
-                          _sectionLabel(l10n.companyInfoPaymentQrSectionLabel),
-                          const SizedBox(height: 10),
-                          ..._qrRows.asMap().entries.map((entry) {
-                            final index = entry.key;
-                            final row = entry.value;
-                            final isDefault = index == _defaultQrIndex;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: Row(
-                                children: [
-                                  Tooltip(
-                                    message: isDefault
-                                        ? l10n.dashboardLayoutDefaultTitle
-                                        : l10n.companyInfoSetAsDefaultTooltip,
-                                    child: IconButton(
-                                      icon: Icon(
-                                        isDefault
-                                            ? Icons.star_rounded
-                                            : Icons.star_outline_rounded,
-                                        color: isDefault
-                                            ? Colors.amber[700]
-                                            : Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                      ),
-                                      onPressed: () => setState(
-                                          () => _defaultQrIndex = index),
-                                    ),
-                                  ),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(
-                                        AppBorderRadius.xsmall),
-                                    child: Image.memory(
-                                      base64Decode(row.imageBase64),
-                                      width: 64,
-                                      height: 64,
-                                      fit: BoxFit.contain,
-                                      gaplessPlayback: true,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: _buildField(
-                                      controller: row.label,
-                                      label: l10n.fieldLabelLabel,
-                                      icon: Icons.label_outline_rounded,
-                                      hint: l10n.companyInfoPaymentQrLabelHint,
-                                      maxLength: 40,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  IconButton(
-                                    tooltip: l10n.tooltipRemove,
-                                    icon: const Icon(
-                                        Icons.remove_circle_outline,
-                                        color: Colors.redAccent),
-                                    onPressed: () {
-                                      setState(() {
-                                        _qrRows[index].label.dispose();
-                                        _qrRows.removeAt(index);
-                                        if (_defaultQrIndex == index) {
-                                          _defaultQrIndex = null;
-                                        } else if (_defaultQrIndex != null &&
-                                            _defaultQrIndex! > index) {
-                                          _defaultQrIndex =
-                                              _defaultQrIndex! - 1;
-                                        }
-                                      });
-                                    },
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
-                          const SizedBox(height: 4),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              onPressed: _addPaymentQr,
-                              icon: Icon(Icons.add_circle_outline,
-                                  color: primaryColor, size: 18),
-                              label: Text(l10n.companyInfoAddPaymentQrButton,
-                                  style: TextStyle(color: primaryColor)),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 32),
-
-                        // ── Bank Details ─────────────────────────────────────────
-                        Container(
-                          decoration: BoxDecoration(
-                            color:
-                                Theme.of(context).colorScheme.surfaceContainer,
-                            borderRadius:
-                                BorderRadius.circular(AppBorderRadius.xsmall),
-                            border: Border.all(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .outlineVariant),
-                          ),
-                          child: SwitchListTile(
-                            title: Text(
-                                l10n.companyInfoShowBankDetailsToggleTitle),
-                            subtitle: Text(
-                              l10n.companyInfoShowBankDetailsToggleSubtitle,
-                              style:
-                                  const TextStyle(fontSize: AppFontSize.small),
-                            ),
-                            value: _showBankDetails,
-                            onChanged: (val) =>
-                                setState(() => _showBankDetails = val),
-                            activeColor: primaryColor,
-                            secondary: Icon(
-                              Icons.account_balance_outlined,
-                              color: _showBankDetails
-                                  ? primaryColor
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        _sectionLabel(l10n.companyInfoBankAccountsSectionLabel),
-                        const SizedBox(height: 10),
-                        ..._bankControllers.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final row = entry.value;
-                          final isDefault = index == _defaultBankIndex;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            // Fields flex to the available width so the row
-                            // fits on one line (IBAN adds a field outside India).
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 8,
-                              children: [
-                                  // Default star
-                                  Tooltip(
-                                    message: isDefault
-                                        ? l10n.dashboardLayoutDefaultTitle
-                                        : l10n.companyInfoSetAsDefaultTooltip,
-                                    child: IconButton(
-                                      icon: Icon(
-                                        isDefault
-                                            ? Icons.star_rounded
-                                            : Icons.star_outline_rounded,
-                                        color: isDefault
-                                            ? Colors.amber[700]
-                                            : Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                      ),
-                                      onPressed: () => setState(
-                                          () => _defaultBankIndex = index),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 13,
-                                    child: _buildField(
-                                      controller: row.label,
-                                      label: l10n.fieldBankAccountNameLabel,
-                                      icon: Icons.label_outline_rounded,
-                                      hint: l10n
-                                          .companyInfoHintExampleAccountLabel,
-                                      maxLength: 40,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 14,
-                                    child: _buildField(
-                                      controller: row.bankName,
-                                      label: l10n.fieldBankNameLabel,
-                                      icon: Icons.account_balance_outlined,
-                                      hint: l10n.companyInfoHintExampleBankName,
-                                      maxLength: 60,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 18,
-                                    child: _buildField(
-                                      controller: row.accountNumber,
-                                      label: l10n.fieldAccountNumberLabel,
-                                      icon: Icons.numbers_outlined,
-                                      hint: '123456789012',
-                                      maxLength: 20,
-                                    ),
-                                  ),
-                                  // Bank code (IFSC / Sort Code / …) for every
-                                  // country; IBAN is added outside India.
-                                  Expanded(
-                                    flex: 19,
-                                    child: _buildField(
-                                      controller: row.ifscCode,
-                                      label: row.codeLabel.value,
-                                      icon: Icons.code_outlined,
-                                      maxLength: 11,
-                                      trailing: _bankCodeLabelMenu(
-                                          row.codeLabel.value,
-                                          (v) => setState(
-                                              () => row.codeLabel.value = v)),
-                                    ),
-                                  ),
-                                  if (_selectedCountry != 'India' &&
-                                      _selectedCountry.isNotEmpty) ...[
-                                    Expanded(
-                                      flex: 20,
-                                      child: _buildField(
-                                        controller: row.iban,
-                                        label: l10n.fieldIbanLabel,
-                                        icon: Icons.code_outlined,
-                                        hint: 'DE89370400440532013000',
-                                        maxLength: 34,
-                                      ),
-                                    ),
-                                  ],
-                                  IconButton(
-                                    icon: const Icon(Icons.open_in_full, size: 18),
-                                    tooltip: l10n.tooltipEditInLargerView,
-                                    onPressed: () => _editBankAccountDialog(index),
-                                  ),
-                                  IconButton(
-                                    tooltip: l10n.tooltipRemove,
-                                    icon: const Icon(
-                                        Icons.remove_circle_outline,
-                                        color: Colors.redAccent),
-                                    onPressed: () {
-                                      setState(() {
-                                        _bankControllers[index].label.dispose();
-                                        _bankControllers[index]
-                                            .bankName
-                                            .dispose();
-                                        _bankControllers[index]
-                                            .accountNumber
-                                            .dispose();
-                                        _bankControllers[index]
-                                            .ifscCode
-                                            .dispose();
-                                        _bankControllers[index]
-                                            .codeLabel
-                                            .dispose();
-                                        _bankControllers[index].iban.dispose();
-                                        _bankControllers.removeAt(index);
-                                        if (_defaultBankIndex == index) {
-                                          _defaultBankIndex = null;
-                                        } else if (_defaultBankIndex != null &&
-                                            _defaultBankIndex! > index) {
-                                          _defaultBankIndex =
-                                              _defaultBankIndex! - 1;
-                                        }
-                                      });
-                                    },
-                                  ),
-                              ],
-                            ),
-                          );
-                        }),
-                        const SizedBox(height: 4),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () {
-                              setState(() {
-                                _bankControllers.add((
-                                  label: TextEditingController(),
-                                  bankName: TextEditingController(),
-                                  accountNumber: TextEditingController(),
-                                  ifscCode: TextEditingController(),
-                                  codeLabel: ValueNotifier('IFSC Code'),
-                                  iban: TextEditingController(),
-                                ));
-                              });
-                            },
-                            icon: Icon(Icons.add_circle_outline,
-                                color: primaryColor, size: 18),
-                            label: Text(l10n.companyInfoAddBankAccountButton,
-                                style: TextStyle(color: primaryColor)),
-                          ),
-                        ),
-                        const SizedBox(height: 32),
-                      ],
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [form, logo],
                     ),
                   ),
                 ),
+                save,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              SizedBox(
+                width: 240,
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  child: Column(
+                    children: [
+                      Expanded(child: SingleChildScrollView(child: logo)),
+                      save,
+                    ],
+                  ),
+                ),
+              ),
+              VerticalDivider(
+                width: 1,
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+              Expanded(child: SingleChildScrollView(child: form)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLogoSection(Widget logoContent) {
+    final l10n = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          const SizedBox(height: 8),
+          _sectionLabel(l10n.companyInfoLogoSectionLabel),
+          const SizedBox(height: 16),
+          GestureDetector(
+            onTap: _pickLogo,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: 2),
+                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+                ),
+                child: logoContent,
               ),
             ),
           ),
+          if (_selectedLogoFile != null || _base64Logo != null) ...[
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: _clearLogo,
+              icon:
+                  const Icon(Icons.delete_outline, size: 16, color: Colors.red),
+              label: Text(l10n.companyInfoRemoveLogoButton,
+                  style: const TextStyle(color: Colors.red, fontSize: 13)),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.companyInfoShowOnPdfLabel,
+                  style: TextStyle(
+                      fontSize: AppFontSize.xsmall,
+                      color: CompanyInfoScreenColors.sectionHeadingColor)),
+              _pdfVisibilityToggle(
+                  _showLogo, (val) => setState(() => _showLogo = val)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          // Live company name preview
+          ValueListenableBuilder(
+            valueListenable: nameController,
+            builder: (_, value, __) {
+              final name = value.text.trim();
+              if (name.isEmpty) return const SizedBox.shrink();
+              return Text(
+                name,
+                style: const TextStyle(
+                  fontSize: AppFontSize.large,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          Text(
+            l10n.companyInfoLogoRequirementsHint,
+            style: TextStyle(
+              fontSize: AppFontSize.xsmall,
+              color: CompanyInfoScreenColors.sectionHeadingColor,
+              height: 1.6,
+            ),
+            textAlign: TextAlign.center,
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSaveButton() {
+    final l10n = AppLocalizations.of(context)!;
+    final primaryColor = Theme.of(context).primaryColor;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: _isSaving ? null : _saveCompanyInfo,
+          icon: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.save_rounded),
+          label: Text(_isSaving
+              ? l10n.createInvoiceSavingEllipsisLabel
+              : l10n.actionSave),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: primaryColor,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppBorderRadius.small),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompanyForm({required bool compact}) {
+    final l10n = AppLocalizations.of(context)!;
+    final primaryColor = Theme.of(context).primaryColor;
+
+    Widget paymentField({int flex = 1, required Widget child}) {
+      return compact ? child : Expanded(flex: flex, child: child);
+    }
+
+    Widget fields(List<Widget> children) {
+      return Flex(
+        direction: compact ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment:
+            compact ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+        spacing: 16,
+        children: [
+          for (final child in children)
+            if (compact) child else Expanded(child: child),
+        ],
+      );
+    }
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 900),
+        child: Padding(
+          padding:
+              EdgeInsets.symmetric(horizontal: compact ? 16 : 32, vertical: 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionLabel(l10n.companyInfoDetailsSectionLabel),
+              const SizedBox(height: 16),
+              fields([
+                _buildField(
+                  controller: nameController,
+                  label: l10n.onboardingCompanyNameLabel,
+                  icon: Icons.business_rounded,
+                  maxLength: 50,
+                  trailing: _pdfVisibilityToggle(_showCompanyName,
+                      (val) => setState(() => _showCompanyName = val)),
+                ),
+                _buildField(
+                  controller: gstinController,
+                  label:
+                      (_selectedCountry == 'India' || _selectedCountry.isEmpty)
+                          ? l10n.fieldGstinLabel
+                          : _selectedCountry == 'Nepal'
+                              ? l10n.fieldVatRegNoLabel
+                              : l10n.fieldTaxVatNoLabel,
+                  icon: Icons.receipt_long_rounded,
+                  maxLength: 50,
+                  trailing: _pdfVisibilityToggle(
+                      _showTaxId, (val) => setState(() => _showTaxId = val)),
+                ),
+              ]),
+              const SizedBox(height: 16),
+              fields([
+                _buildField(
+                  controller: panController,
+                  label: (_selectedCountry == 'India' ||
+                          _selectedCountry == 'Nepal' ||
+                          _selectedCountry.isEmpty)
+                      ? l10n.fieldPanLabel
+                      : l10n.fieldTinLabel,
+                  icon: Icons.credit_card_rounded,
+                  maxLength: 20,
+                  hint:
+                      (_selectedCountry == 'India' || _selectedCountry.isEmpty)
+                          ? 'ABCDE1234F'
+                          : _selectedCountry == 'Nepal'
+                              ? '123456789'
+                              : null,
+                  trailing: _pdfVisibilityToggle(
+                      _showPan, (val) => setState(() => _showPan = val)),
+                ),
+                // FSSAI (Indian food-business license) has no
+                // equivalent outside India — only shown there.
+                if (_selectedCountry == 'India' ||
+                    _selectedCountry.isEmpty) ...[
+                  _buildField(
+                    controller: fssaiController,
+                    label: l10n.companyInfoFssaiCodeLabel,
+                    icon: Icons.verified_rounded,
+                    maxLength: 14,
+                    hint: '12345678901234',
+                    trailing: _pdfVisibilityToggle(
+                        _showFssai, (val) => setState(() => _showFssai = val)),
+                  ),
+                ],
+              ]),
+              const SizedBox(height: 16),
+              fields([
+                _buildCountryField(),
+                _buildField(
+                  controller: phoneController,
+                  label: l10n.fieldPhoneLabel,
+                  icon: Icons.phone_rounded,
+                  maxLength: 60,
+                  keyboardType: TextInputType.phone,
+                  hint: '+91 9876543210',
+                  helper: l10n.companyInfoPhoneHelperText,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                        RegExp(r'[0-9+\s\-()\,]')),
+                  ],
+                  trailing: _pdfVisibilityToggle(
+                      _showPhone, (val) => setState(() => _showPhone = val)),
+                ),
+                _buildField(
+                  controller: emailController,
+                  label: l10n.fieldEmailLabel,
+                  icon: Icons.email_rounded,
+                  maxLength: 100,
+                  keyboardType: TextInputType.emailAddress,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                        RegExp(r'[a-zA-Z0-9@._\-]')),
+                  ],
+                  trailing: _pdfVisibilityToggle(
+                      _showEmail, (val) => setState(() => _showEmail = val)),
+                ),
+              ]),
+              const SizedBox(height: 16),
+              _buildField(
+                controller: websiteController,
+                label: l10n.fieldWebsiteLabel,
+                icon: Icons.language_rounded,
+                maxLength: 100,
+                keyboardType: TextInputType.url,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                      RegExp(r'[a-zA-Z0-9:/.%-]')),
+                ],
+                trailing: _pdfVisibilityToggle(
+                    _showWebsite, (val) => setState(() => _showWebsite = val)),
+              ),
+              const SizedBox(height: 16),
+              _buildField(
+                controller: addressController,
+                label: l10n.fieldAddressLabel,
+                icon: Icons.location_on_rounded,
+                maxLength: 100,
+                maxLines: 3,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.open_in_full, size: 18),
+                      tooltip: l10n.tooltipEditInLargerView,
+                      onPressed: () => _editLongTextDialog(
+                        title: l10n.fieldAddressLabel,
+                        controller: addressController,
+                        maxLength: 100,
+                      ),
+                    ),
+                    _pdfVisibilityToggle(_showAddress,
+                        (val) => setState(() => _showAddress = val)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
+              _sectionLabel(l10n.companyInfoBusinessTypeSectionLabel),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.category_outlined,
+                            color: Theme.of(context).primaryColor),
+                        const SizedBox(width: 12),
+                        Text(l10n.companyInfoBusinessTypeTitle,
+                            style: const TextStyle(fontSize: 16)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.companyInfoBusinessTypeSubtitle,
+                      style: TextStyle(
+                          fontSize: 12,
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 12),
+                    SegmentedButton<BusinessType>(
+                      direction: compact ? Axis.vertical : Axis.horizontal,
+                      segments: [
+                        ButtonSegment(
+                          value: BusinessType.product,
+                          label: Text(l10n.labelProduct),
+                          icon:
+                              const Icon(Icons.inventory_2_outlined, size: 16),
+                        ),
+                        ButtonSegment(
+                          value: BusinessType.service,
+                          label: Text(l10n.labelService),
+                          icon: const Icon(Icons.design_services_outlined,
+                              size: 16),
+                        ),
+                        ButtonSegment(
+                          value: BusinessType.both,
+                          label: Text(l10n.labelBoth),
+                          icon: const Icon(Icons.all_inclusive, size: 16),
+                        ),
+                      ],
+                      selected: {_businessType},
+                      onSelectionChanged: (val) =>
+                          setState(() => _businessType = val.first),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
+              _sectionLabel(l10n.companyInfoPaymentSettingsSectionLabel),
+              const SizedBox(height: 16),
+              Container(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                child: SwitchListTile(
+                  title: Text(l10n.companyInfoShowQrToggleTitle),
+                  subtitle: Text(
+                    l10n.companyInfoShowQrToggleSubtitle,
+                    style: const TextStyle(fontSize: AppFontSize.small),
+                  ),
+                  value: _showUpiQr,
+                  onChanged: (val) => setState(() => _showUpiQr = val),
+                  activeColor: primaryColor,
+                  secondary: Icon(
+                    Icons.payment_rounded,
+                    color: _showUpiQr
+                        ? primaryColor
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(
+                    value: 'upi',
+                    label: Text(l10n.paymentQrSourceUpi),
+                    icon: const Icon(Icons.qr_code_rounded, size: 16),
+                  ),
+                  ButtonSegment(
+                    value: 'image',
+                    label: Text(l10n.paymentQrSourceImage),
+                    icon: const Icon(Icons.image_outlined, size: 16),
+                  ),
+                ],
+                selected: {_paymentQrSource},
+                onSelectionChanged: (val) =>
+                    setState(() => _paymentQrSource = val.first),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _paymentQrSource == 'upi'
+                    ? l10n.paymentQrSourceUpiHelp
+                    : l10n.paymentQrSourceHelp,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 20),
+              if (_paymentQrSource == 'upi')
+                _sectionLabel(l10n.companyInfoUpiAccountsSectionLabel),
+              if (_paymentQrSource == 'upi') const SizedBox(height: 10),
+              if (_paymentQrSource == 'upi')
+                ..._upiControllers.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final row = entry.value;
+                  final isDefault = index == _defaultUpiIndex;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Flex(
+                      direction: compact ? Axis.vertical : Axis.horizontal,
+                      crossAxisAlignment: compact
+                          ? CrossAxisAlignment.stretch
+                          : CrossAxisAlignment.center,
+                      children: [
+                        // Default star
+                        Tooltip(
+                          message: isDefault
+                              ? l10n.dashboardLayoutDefaultTitle
+                              : l10n.companyInfoSetAsDefaultTooltip,
+                          child: IconButton(
+                            icon: Icon(
+                              isDefault
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              color: isDefault
+                                  ? Colors.amber[700]
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                            ),
+                            onPressed: () =>
+                                setState(() => _defaultUpiIndex = index),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 160,
+                          child: _buildField(
+                            controller: row.label,
+                            label: l10n.fieldLabelLabel,
+                            icon: Icons.label_outline_rounded,
+                            hint: l10n.companyInfoHintExampleBankName,
+                            maxLength: 40,
+                          ),
+                        ),
+                        const SizedBox(width: 12, height: 8),
+                        paymentField(
+                          child: _buildField(
+                            controller: row.id,
+                            label: l10n.companyInfoUpiIdLabel,
+                            icon: Icons.qr_code_rounded,
+                            hint: 'yourname@bankname',
+                            maxLength: 100,
+                          ),
+                        ),
+                        const SizedBox(width: 8, height: 8),
+                        IconButton(
+                          tooltip: l10n.tooltipRemove,
+                          icon: const Icon(Icons.remove_circle_outline,
+                              color: Colors.redAccent),
+                          onPressed: () {
+                            setState(() {
+                              _upiControllers[index].label.dispose();
+                              _upiControllers[index].id.dispose();
+                              _upiControllers.removeAt(index);
+                              if (_defaultUpiIndex == index) {
+                                _defaultUpiIndex = null;
+                              } else if (_defaultUpiIndex != null &&
+                                  _defaultUpiIndex! > index) {
+                                _defaultUpiIndex = _defaultUpiIndex! - 1;
+                              }
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              if (_paymentQrSource == 'upi') const SizedBox(height: 4),
+              if (_paymentQrSource == 'upi')
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _upiControllers.add((
+                          label: TextEditingController(),
+                          id: TextEditingController(),
+                        ));
+                      });
+                    },
+                    icon: Icon(Icons.add_circle_outline,
+                        color: primaryColor, size: 18),
+                    label: Text(l10n.companyInfoAddUpiAccountButton,
+                        style: TextStyle(color: primaryColor)),
+                  ),
+                ),
+              if (_paymentQrSource == 'image') ...[
+                _sectionLabel(l10n.companyInfoPaymentQrSectionLabel),
+                const SizedBox(height: 10),
+                ..._qrRows.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final row = entry.value;
+                  final isDefault = index == _defaultQrIndex;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      children: [
+                        Tooltip(
+                          message: isDefault
+                              ? l10n.dashboardLayoutDefaultTitle
+                              : l10n.companyInfoSetAsDefaultTooltip,
+                          child: IconButton(
+                            icon: Icon(
+                              isDefault
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              color: isDefault
+                                  ? Colors.amber[700]
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                            ),
+                            onPressed: () =>
+                                setState(() => _defaultQrIndex = index),
+                          ),
+                        ),
+                        ClipRRect(
+                          borderRadius:
+                              BorderRadius.circular(AppBorderRadius.xsmall),
+                          child: Image.memory(
+                            base64Decode(row.imageBase64),
+                            width: 64,
+                            height: 64,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildField(
+                            controller: row.label,
+                            label: l10n.fieldLabelLabel,
+                            icon: Icons.label_outline_rounded,
+                            hint: l10n.companyInfoPaymentQrLabelHint,
+                            maxLength: 40,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          tooltip: l10n.tooltipRemove,
+                          icon: const Icon(Icons.remove_circle_outline,
+                              color: Colors.redAccent),
+                          onPressed: () {
+                            setState(() {
+                              _qrRows[index].label.dispose();
+                              _qrRows.removeAt(index);
+                              if (_defaultQrIndex == index) {
+                                _defaultQrIndex = null;
+                              } else if (_defaultQrIndex != null &&
+                                  _defaultQrIndex! > index) {
+                                _defaultQrIndex = _defaultQrIndex! - 1;
+                              }
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _addPaymentQr,
+                    icon: Icon(Icons.add_circle_outline,
+                        color: primaryColor, size: 18),
+                    label: Text(l10n.companyInfoAddPaymentQrButton,
+                        style: TextStyle(color: primaryColor)),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 32),
+
+              // ── Bank Details ─────────────────────────────────────────
+              Container(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                child: SwitchListTile(
+                  title: Text(l10n.companyInfoShowBankDetailsToggleTitle),
+                  subtitle: Text(
+                    l10n.companyInfoShowBankDetailsToggleSubtitle,
+                    style: const TextStyle(fontSize: AppFontSize.small),
+                  ),
+                  value: _showBankDetails,
+                  onChanged: (val) => setState(() => _showBankDetails = val),
+                  activeColor: primaryColor,
+                  secondary: Icon(
+                    Icons.account_balance_outlined,
+                    color: _showBankDetails
+                        ? primaryColor
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              _sectionLabel(l10n.companyInfoBankAccountsSectionLabel),
+              const SizedBox(height: 10),
+              ..._bankControllers.asMap().entries.map((entry) {
+                final index = entry.key;
+                final row = entry.value;
+                final isDefault = index == _defaultBankIndex;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Flex(
+                    direction: compact ? Axis.vertical : Axis.horizontal,
+                    crossAxisAlignment: compact
+                        ? CrossAxisAlignment.stretch
+                        : CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [
+                      // Default star
+                      Tooltip(
+                        message: isDefault
+                            ? l10n.dashboardLayoutDefaultTitle
+                            : l10n.companyInfoSetAsDefaultTooltip,
+                        child: IconButton(
+                          icon: Icon(
+                            isDefault
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            color: isDefault
+                                ? Colors.amber[700]
+                                : Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                          ),
+                          onPressed: () =>
+                              setState(() => _defaultBankIndex = index),
+                        ),
+                      ),
+                      paymentField(
+                        flex: 13,
+                        child: _buildField(
+                          controller: row.label,
+                          label: l10n.fieldBankAccountNameLabel,
+                          icon: Icons.label_outline_rounded,
+                          hint: l10n.companyInfoHintExampleAccountLabel,
+                          maxLength: 40,
+                        ),
+                      ),
+                      paymentField(
+                        flex: 14,
+                        child: _buildField(
+                          controller: row.bankName,
+                          label: l10n.fieldBankNameLabel,
+                          icon: Icons.account_balance_outlined,
+                          hint: l10n.companyInfoHintExampleBankName,
+                          maxLength: 60,
+                        ),
+                      ),
+                      paymentField(
+                        flex: 18,
+                        child: _buildField(
+                          controller: row.accountNumber,
+                          label: l10n.fieldAccountNumberLabel,
+                          icon: Icons.numbers_outlined,
+                          hint: '123456789012',
+                          maxLength: 20,
+                        ),
+                      ),
+                      // Bank code (IFSC / Sort Code / …) for every
+                      // country; IBAN is added outside India.
+                      paymentField(
+                        flex: 19,
+                        child: _buildField(
+                          controller: row.ifscCode,
+                          label: row.codeLabel.value,
+                          icon: Icons.code_outlined,
+                          maxLength: 11,
+                          trailing: _bankCodeLabelMenu(row.codeLabel.value,
+                              (v) => setState(() => row.codeLabel.value = v)),
+                        ),
+                      ),
+                      if (_selectedCountry != 'India' &&
+                          _selectedCountry.isNotEmpty) ...[
+                        paymentField(
+                          flex: 20,
+                          child: _buildField(
+                            controller: row.iban,
+                            label: l10n.fieldIbanLabel,
+                            icon: Icons.code_outlined,
+                            hint: 'DE89370400440532013000',
+                            maxLength: 34,
+                          ),
+                        ),
+                      ],
+                      IconButton(
+                        icon: const Icon(Icons.open_in_full, size: 18),
+                        tooltip: l10n.tooltipEditInLargerView,
+                        onPressed: () => _editBankAccountDialog(index),
+                      ),
+                      IconButton(
+                        tooltip: l10n.tooltipRemove,
+                        icon: const Icon(Icons.remove_circle_outline,
+                            color: Colors.redAccent),
+                        onPressed: () {
+                          setState(() {
+                            _bankControllers[index].label.dispose();
+                            _bankControllers[index].bankName.dispose();
+                            _bankControllers[index].accountNumber.dispose();
+                            _bankControllers[index].ifscCode.dispose();
+                            _bankControllers[index].codeLabel.dispose();
+                            _bankControllers[index].iban.dispose();
+                            _bankControllers.removeAt(index);
+                            if (_defaultBankIndex == index) {
+                              _defaultBankIndex = null;
+                            } else if (_defaultBankIndex != null &&
+                                _defaultBankIndex! > index) {
+                              _defaultBankIndex = _defaultBankIndex! - 1;
+                            }
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _bankControllers.add((
+                        label: TextEditingController(),
+                        bankName: TextEditingController(),
+                        accountNumber: TextEditingController(),
+                        ifscCode: TextEditingController(),
+                        codeLabel: ValueNotifier('IFSC Code'),
+                        iban: TextEditingController(),
+                      ));
+                    });
+                  },
+                  icon: Icon(Icons.add_circle_outline,
+                      color: primaryColor, size: 18),
+                  label: Text(l10n.companyInfoAddBankAccountButton,
+                      style: TextStyle(color: primaryColor)),
+                ),
+              ),
+              const SizedBox(height: 32),
+            ],
+          ),
+        ),
       ),
     );
   }

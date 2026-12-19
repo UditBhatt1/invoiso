@@ -269,7 +269,6 @@ class _ForgotUsernameScreenState extends ConsumerState<ForgotUsernameScreen> {
                           UsernameProof.password => TextInputType.visiblePassword,
                           UsernameProof.supportCode => TextInputType.text,
                         },
-                        onSubmitted: (_) => _check(),
                         decoration: InputDecoration(
                           labelText: _fieldLabel(l10n),
                           border: const OutlineInputBorder(),

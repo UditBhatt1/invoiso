@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:invoiso/utils/fs_utils.dart';
 import 'package:flutter/material.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/constants.dart';
@@ -51,7 +52,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   bool _isAscending = true;
   bool _isLoading = false;
   final FocusNode _searchFocusNode = FocusNode();
-  final ScrollController _horizontalScrollController = ScrollController();
   Timer? _searchDebounce;
   int _loadRequestId = 0;
 
@@ -366,7 +366,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   @override
   void dispose() {
     _searchFocusNode.dispose();
-    _horizontalScrollController.dispose();
     _searchDebounce?.cancel();
     super.dispose();
   }
@@ -503,7 +502,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     bool isRequired = false,
     String? prefixText,
     String? helperText,
-    VoidCallback? onSubmitted,
     Widget? suffixIcon,
   }) {
     final l10n = AppLocalizations.of(context)!;
@@ -513,7 +511,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
       maxLines: maxLines,
       maxLength: maxLength,
       keyboardType: keyboardType,
-      onFieldSubmitted: onSubmitted == null ? null : (_) => onSubmitted(),
       inputFormatters: isPrice
           ? [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}$'))]
           : isTaxRate
@@ -1570,8 +1567,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        border:
-            Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
         borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
       ),
       child: Row(
@@ -1579,9 +1575,17 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
         children: [
           Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurface),
           const SizedBox(width: 6),
-          Text(label,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  fontSize: 13.5, color: Theme.of(context).colorScheme.onSurface)),
+                fontSize: 13.5,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+          ),
           const SizedBox(width: 4),
           Icon(Icons.arrow_drop_down,
               size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
@@ -1755,35 +1759,19 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
             padding: EdgeInsets.only(right: 4),
             child: Icon(Icons.error_outline, size: 14, color: Colors.red),
           ),
-        Text(DateFormat(_datePattern).format(expiryDate),
+        Flexible(
+          child: Text(
+            DateFormat(_datePattern).format(expiryDate),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-                fontWeight: isExpired ? FontWeight.bold : FontWeight.normal,
-                color: isExpired
-                    ? Colors.red
-                    : Theme.of(context).colorScheme.onSurface)),
+              fontSize: 12.5,
+              fontWeight: isExpired ? FontWeight.bold : FontWeight.normal,
+              color: isExpired ? Colors.red : Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+        ),
       ],
-    );
-  }
-
-  PopupMenuItem<String> _listColMenuItemV2(String key, String label) {
-    final visible = _showListCol(key);
-    final canToggle = key == 'aliasName' ||
-        visible ||
-        _visibleListColumnCount < _maxVisibleListColumns;
-    return PopupMenuItem<String>(
-      value: key,
-      enabled: canToggle,
-      child: Row(
-        children: [
-          Icon(visible ? Icons.check_box : Icons.check_box_outline_blank,
-              size: 18,
-              color: canToggle
-                  ? null
-                  : Theme.of(context).colorScheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Text(label),
-        ],
-      ),
     );
   }
 
@@ -1892,36 +1880,31 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   }
 
   Widget _headerBarV2() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(AppLocalizations.of(context)!.productMgmtTitle,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: Theme.of(context).colorScheme.onSurface)),
-              const SizedBox(height: 2),
-              Text(AppLocalizations.of(context)!.productMgmtSubtitle,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-        Flexible(
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (!_stockLocked)
+    return ResponsiveListToolbar(
+      primary: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(AppLocalizations.of(context)!.productMgmtTitle,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: Theme.of(context).colorScheme.onSurface)),
+          const SizedBox(height: 2),
+          Text(AppLocalizations.of(context)!.productMgmtSubtitle,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ],
+      ),
+      actions: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (!_stockLocked)
             OutlinedButton.icon(
               onPressed: () async {
                 await _showImportDialog();
@@ -1930,79 +1913,83 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               icon: const Icon(Icons.upload_file_outlined, size: 16),
               label: Text(AppLocalizations.of(context)!.actionImport),
             ),
-            OutlinedButton.icon(
-              onPressed: _exportToCSV,
-              icon: const Icon(Icons.file_download_outlined, size: 16),
-              label: Text(AppLocalizations.of(context)!.actionExport),
-            ),
-            if (widget.user.isAdmin())
-              PopupMenuButton<String>(
-                tooltip: AppLocalizations.of(context)!.invoiceMgmtMoreActionsTooltip,
-                onSelected: (value) async {
-                  if (value == 'export_pdf') await _exportToPDF();
-                  if (value == 'delete_all') {
-                    await _confirmDeleteAll();
-                    await _loadStatsV2();
-                  }
-                },
-                itemBuilder: (ctx) => [
-                  PopupMenuItem<String>(
-                    value: 'export_pdf',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                        const SizedBox(width: 8),
-                        Text(AppLocalizations.of(context)!.customerMgmtExportPdfMenuLabel),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'delete_all',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.delete_sweep, color: Colors.red, size: 18),
-                        const SizedBox(width: 8),
-                        Text(AppLocalizations.of(context)!.productMgmtDeleteAllTitle,
-                            style: const TextStyle(color: Colors.red)),
-                      ],
-                    ),
-                  ),
-                ],
-                child: _menuButtonLookV2(
-                    Icons.more_horiz, AppLocalizations.of(context)!.commonMoreLabel),
-              ),
-            IconButton(
-              onPressed: _statsLoadingV2
-                  ? null
-                  : () async {
-                      await _loadStatsV2();
-                    },
-              icon: _statsLoadingV2
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh),
-              tooltip: AppLocalizations.of(context)!.actionRefresh,
-            ),
-            FilledButton.icon(
-              onPressed: () {
-                setState(() {
-                  _showAddPanelV2 = true;
-                });
+          OutlinedButton.icon(
+            onPressed: _exportToCSV,
+            icon: const Icon(Icons.file_download_outlined, size: 16),
+            label: Text(AppLocalizations.of(context)!.actionExport),
+          ),
+          if (widget.user.isAdmin())
+            PopupMenuButton<String>(
+              tooltip:
+                  AppLocalizations.of(context)!.invoiceMgmtMoreActionsTooltip,
+              onSelected: (value) async {
+                if (value == 'export_pdf') await _exportToPDF();
+                if (value == 'delete_all') {
+                  await _confirmDeleteAll();
+                  await _loadStatsV2();
+                }
               },
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(AppLocalizations.of(context)!.productMgmtNewProductButton),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-              ),
+              itemBuilder: (ctx) => [
+                PopupMenuItem<String>(
+                  value: 'export_pdf',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Text(AppLocalizations.of(context)!
+                          .customerMgmtExportPdfMenuLabel),
+                    ],
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'delete_all',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.delete_sweep,
+                          color: Colors.red, size: 18),
+                      const SizedBox(width: 8),
+                      Text(
+                          AppLocalizations.of(context)!
+                              .productMgmtDeleteAllTitle,
+                          style: const TextStyle(color: Colors.red)),
+                    ],
+                  ),
+                ),
+              ],
+              child: _menuButtonLookV2(Icons.more_horiz,
+                  AppLocalizations.of(context)!.commonMoreLabel),
             ),
-          ],
-        ),
-        ),
-      ],
+          IconButton(
+            onPressed: _statsLoadingV2
+                ? null
+                : () async {
+                    await _loadStatsV2();
+                  },
+            icon: _statsLoadingV2
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            tooltip: AppLocalizations.of(context)!.actionRefresh,
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              setState(() {
+                _showAddPanelV2 = true;
+              });
+            },
+            icon: const Icon(Icons.add, size: 18),
+            label:
+                Text(AppLocalizations.of(context)!.productMgmtNewProductButton),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2013,123 +2000,152 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
       {'label': l10n.customerMgmtSortNameZA, 'field': 'name', 'asc': false},
       {'label': l10n.customerMgmtSortIdOldest, 'field': 'id', 'asc': true},
       {'label': l10n.customerMgmtSortIdNewest, 'field': 'id', 'asc': false},
-      {'label': l10n.productMgmtSortPriceLowHigh, 'field': 'price', 'asc': true},
-      {'label': l10n.productMgmtSortPriceHighLow, 'field': 'price', 'asc': false},
-      {'label': l10n.productMgmtSortStockLowHigh, 'field': 'stock', 'asc': true},
-      {'label': l10n.productMgmtSortStockHighLow, 'field': 'stock', 'asc': false},
+      {
+        'label': l10n.productMgmtSortPriceLowHigh,
+        'field': 'price',
+        'asc': true
+      },
+      {
+        'label': l10n.productMgmtSortPriceHighLow,
+        'field': 'price',
+        'asc': false
+      },
+      {
+        'label': l10n.productMgmtSortStockLowHigh,
+        'field': 'stock',
+        'asc': true
+      },
+      {
+        'label': l10n.productMgmtSortStockHighLow,
+        'field': 'stock',
+        'asc': false
+      },
     ];
-    final currentLabel = sortOptions.firstWhere(
-      (o) => o['field'] == _sortBy && o['asc'] == _isAscending,
-      orElse: () => sortOptions.first,
-    )['label'] as String;
-
-    return Row(
-      children: [
-        Expanded(
-          child: TextField(
-            focusNode: _searchFocusNode,
-            onChanged: _onSearchChangedV2,
-            decoration: InputDecoration(
-              hintText: l10n.productMgmtSearchHint,
-              prefixIcon: const Icon(Icons.search, size: 20),
-              isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
-                  borderSide:
-                      BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
-              enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
-                  borderSide:
-                      BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
+    return ResponsiveListToolbar(
+      primary: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              focusNode: _searchFocusNode,
+              onChanged: _onSearchChangedV2,
+              decoration: InputDecoration(
+                hintText: l10n.productMgmtSearchHint,
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                border: OutlineInputBorder(
+                    borderRadius:
+                        BorderRadius.circular(AppBorderRadius.xsmall),
+                    borderSide: BorderSide(
+                        color: Theme.of(context).colorScheme.outlineVariant)),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius:
+                        BorderRadius.circular(AppBorderRadius.xsmall),
+                    borderSide: BorderSide(
+                        color: Theme.of(context).colorScheme.outlineVariant)),
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              PopupMenuButton<String>(
-                tooltip: l10n.productMgmtFilterByStockStatusTooltip,
-                onSelected: (value) {
-                  if (!mounted) return;
-                  setState(() {
-                    _currentPage = 0;
-                    _activeTabV2 = switch (value) {
-                      'low' => 3,
-                      'out' => 4,
-                      'expired' => 5,
-                      _ => (_activeTabV2 >= 3 && _activeTabV2 <= 5) ? 0 : _activeTabV2,
-                    };
-                  });
-                  _loadProducts();
-                },
-                itemBuilder: (ctx) => [
-                  PopupMenuItem(value: 'all', child: Text(l10n.productMgmtAllStockLevelsLabel)),
-                  PopupMenuItem(value: 'low', child: Text(l10n.productMgmtLowStockLabel)),
-                  PopupMenuItem(value: 'out', child: Text(l10n.productMgmtOutOfStockLabel)),
-                  if (_columnsConfig.productMetadata && _columnsConfig.metaExpiryDate)
-                    PopupMenuItem(value: 'expired', child: Text(l10n.productMgmtExpiredLabel)),
-                ],
-                child: _menuButtonLookV2(Icons.filter_list, l10n.invoiceMgmtFilterLabel),
+          PopupMenuButton<String>(
+            tooltip: l10n.productMgmtShowColumnsLabel,
+            icon: const Icon(Icons.filter_list),
+            onSelected: (value) {
+              if (value.startsWith('filter:')) {
+                final filter = value.substring('filter:'.length);
+                setState(() {
+                  _currentPage = 0;
+                  _activeTabV2 = switch (filter) {
+                    'low' => 3,
+                    'out' => 4,
+                    'expired' => 5,
+                    _ => (_activeTabV2 >= 3 && _activeTabV2 <= 5)
+                        ? 0
+                        : _activeTabV2,
+                  };
+                });
+                _loadProducts();
+              } else if (value.startsWith('sort:')) {
+                final parts = value.split(':');
+                _onSortSelectionV2(parts[1], parts[2] == 'asc');
+              } else if (value.startsWith('column:')) {
+                _toggleListColumnV2(value.substring('column:'.length));
+              } else if (value == 'custom_columns') {
+                _openColumnsSettingsV2();
+              } else if (value == 'stats') {
+                _toggleStatsCardsV2();
+              }
+            },
+            itemBuilder: (ctx) => [
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Text(l10n.invoiceMgmtFilterLabel,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
-              PopupMenuButton<Map<String, Object>>(
-                tooltip: l10n.invoiceMgmtSortLabel,
-                onSelected: (opt) =>
-                    _onSortSelectionV2(opt['field'] as String, opt['asc'] as bool),
-                itemBuilder: (ctx) => sortOptions
-                    .map((o) => PopupMenuItem(value: o, child: Text(o['label'] as String)))
-                    .toList(),
-                child: _menuButtonLookV2(
-                    Icons.swap_vert, l10n.customerMgmtSortWithLabel(currentLabel)),
+              PopupMenuItem<String>(
+                  value: 'filter:all',
+                  child: Text(l10n.productMgmtAllStockLevelsLabel)),
+              PopupMenuItem<String>(
+                  value: 'filter:low',
+                  child: Text(l10n.productMgmtLowStockLabel)),
+              PopupMenuItem<String>(
+                  value: 'filter:out',
+                  child: Text(l10n.productMgmtOutOfStockLabel)),
+              if (_columnsConfig.productMetadata &&
+                  _columnsConfig.metaExpiryDate)
+                PopupMenuItem<String>(
+                    value: 'filter:expired',
+                    child: Text(l10n.productMgmtExpiredLabel)),
+              const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Text(l10n.invoiceMgmtSortLabel,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
-              if (widget.user.isAdmin())
-              OutlinedButton.icon(
-                onPressed: _openColumnsSettingsV2,
-                icon: const Icon(Icons.tune, size: 16),
-                label: Text(l10n.productMgmtCustomizeColumnsLabel),
-              ),
-              PopupMenuButton<String>(
-                tooltip: l10n.productMgmtShowColumnsLabel,
-                onSelected: _toggleListColumnV2,
-                itemBuilder: (ctx) => [
-                  PopupMenuItem<String>(
-                    enabled: false,
-                    child: Text(
-                        l10n.productMgmtShowColumnsMaxHint(
-                            _maxVisibleListColumns),
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
-                  ),
-                  for (final key in _listColumnDefaults.keys)
-                    if (_listColumnFieldEnabled(key))
-                      _listColMenuItemV2(key, _listColLabel(l10n, key)),
-                ],
-                child: _menuButtonLookV2(
-                    Icons.view_column_outlined, l10n.productMgmtShowColumnsLabel),
-              ),
-              IconButton(
-                tooltip: _showStatsCardsV2
-                    ? l10n.customerMgmtHideStatCardsTooltip
-                    : l10n.customerMgmtShowStatCardsTooltip,
-                onPressed: _toggleStatsCardsV2,
-                icon: Icon(
-                  _showStatsCardsV2 ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                  size: 20,
+              for (final option in sortOptions)
+                PopupMenuItem<String>(
+                  value:
+                      'sort:${option['field']}:${option['asc'] == true ? 'asc' : 'desc'}',
+                  child: Text(option['label'] as String),
                 ),
+              const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Text(l10n.productMgmtShowColumnsLabel,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Text(l10n.productMgmtShowColumnsMaxHint(
+                    _maxVisibleListColumns)),
+              ),
+              for (final key in _listColumnDefaults.keys)
+                if (_listColumnFieldEnabled(key))
+                  CheckedPopupMenuItem<String>(
+                    value: 'column:$key',
+                    checked: _showListCol(key),
+                    child: Text(_listColLabel(l10n, key)),
+                  ),
+              if (widget.user.isAdmin()) ...[
+                const PopupMenuDivider(),
+                PopupMenuItem<String>(
+                  value: 'custom_columns',
+                  child: Text(l10n.productMgmtCustomizeColumnsLabel),
+                ),
+              ],
+              const PopupMenuDivider(),
+              CheckedPopupMenuItem<String>(
+                value: 'stats',
+                checked: _showStatsCardsV2,
+                child: Text(_showStatsCardsV2
+                    ? l10n.customerMgmtHideStatCardsTooltip
+                    : l10n.customerMgmtShowStatCardsTooltip),
               ),
             ],
           ),
-        ),
-      ],
+        ],
+      ),
+      actions: const Wrap(children: []),
     );
   }
 
@@ -2203,6 +2219,18 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
         style: TextStyle(color: color, fontWeight: FontWeight.w600));
   }
 
+  double get _tableActionsWidth => widget.user.isAdmin() ? 144 : 96;
+
+  double get _minimumTableWidth {
+    var columnFlex = 5; // Name and price.
+    for (final key in _listColumnDefaults.keys) {
+      if (key != 'aliasName' && _showListCol(key)) {
+        columnFlex += _listColFlex(key);
+      }
+    }
+    return 16 + 56 + _tableActionsWidth + columnFlex * 44;
+  }
+
   Widget _tableRowV2(Product p, int index) {
     final serial = _currentPage * _pageSize + index + 1;
     return Container(
@@ -2254,7 +2282,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           ),
           ..._optionalRowCellsV2(p),
           SizedBox(
-            width: 116,
+            width: _tableActionsWidth,
             child: Row(
               children: [
                 IconButton(
@@ -2305,7 +2333,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           Expanded(flex: 3, child: Text(l10n.productMgmtColNameAlias, style: style)),
           Expanded(flex: 2, child: Text(l10n.productMgmtColPrice, style: style)),
           ..._optionalHeaderCellsV2(style),
-          SizedBox(width: 116, child: Text('', style: style)),
+          SizedBox(width: _tableActionsWidth, child: Text('', style: style)),
         ],
       ),
     );
@@ -2318,27 +2346,66 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   // squeezed into a fixed box and overflowing when its fixed rows (header +
   // pagination) don't fit, it just reports its true height and the page
   // scrolls further if needed. A naturally-sized widget can't overflow.
+  Widget _mobileProductRow(Product product) {
+    final l10n = AppLocalizations.of(context)!;
+    return MobileCatalogRow(
+      title: product.name,
+      details: [
+        '$_currencySymbol${AmountFormat.money(product.price)}',
+        if (_showListCol('stock') && product.type != 'service')
+          product.unlimitedStock
+              ? l10n.productMgmtUnlimitedStockLabel
+              : l10n.dashboardStockLabel(product.stock),
+      ],
+      onView: () => _viewProductV2(product),
+      onEdit: () => _editProductV2(product),
+      actions: [
+        if (widget.user.isAdmin())
+          PopupMenuItem<VoidCallback>(
+            value: () => _deleteProductV2(product),
+            child: Text(l10n.actionDelete),
+          ),
+      ],
+    );
+  }
+
   Widget _tableSectionV2() {
-    final totalPages = _totalProducts == 0 ? 1 : ((_totalProducts - 1) ~/ _pageSize) + 1;
+    final totalPages =
+        _totalProducts == 0 ? 1 : ((_totalProducts - 1) ~/ _pageSize) + 1;
     return Container(
       decoration: _flatCardDecorationV2(context),
       clipBehavior: Clip.antiAlias,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _tableHeaderRowV2(),
-          _statsLoadingV2 && _products.isEmpty
-              ? const SizedBox(
-                  height: 240, child: Center(child: CircularProgressIndicator()))
-              : _products.isEmpty
-                  ? SizedBox(height: 240, child: _buildEmptyState())
-                  : ListView.builder(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < (_minimumTableWidth)) {
+                return Column(
+                    children: _products.map(_mobileProductRow).toList());
+              }
+              return Column(
+                children: [
+                  _tableHeaderRowV2(),
+                  if (_products.isNotEmpty)
+                    ListView.builder(
+                      primary: false,
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: _products.length,
                       itemBuilder: (context, index) =>
                           _tableRowV2(_products[index], index),
                     ),
+                ],
+              );
+            },
+          ),
+          if (_products.isEmpty)
+            _statsLoadingV2
+                ? const SizedBox(
+                    height: 240,
+                    child: Center(child: CircularProgressIndicator()))
+                : SizedBox(height: 240, child: _buildEmptyState()),
           _paginationV2(totalPages),
         ],
       ),
@@ -2354,18 +2421,11 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         ),
       ),
-      // Was a Wrap(alignment: spaceBetween, ...): when the row got narrow it
-      // would silently wrap onto a second line, growing this widget's
-      // height and stealing space the table's Expanded(ListView) needed —
-      // the direct cause of the reported "RenderFlex overflowed by 55
-      // pixels" error. A horizontally-scrolling Row keeps this bar's
-      // height constant no matter how narrow the table gets.
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
           Text(
             l10n.productMgmtShowingRangeLabel(
                 _totalProducts == 0 ? 0 : _currentPage * _pageSize + 1,
@@ -2373,11 +2433,12 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                 _totalProducts),
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-                fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                fontSize: 12.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
           const SizedBox(width: 24),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(l10n.customerMgmtRowsPerPageLabel,
                   style: TextStyle(
@@ -2402,8 +2463,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               ),
               const SizedBox(width: 12),
               IconButton(
-                onPressed:
-                    _currentPage > 0 ? () => _changePageV2(_currentPage - 1) : null,
+                onPressed: _currentPage > 0
+                    ? () => _changePageV2(_currentPage - 1)
+                    : null,
                 icon: const Icon(Icons.chevron_left),
                 iconSize: 20,
                 padding: EdgeInsets.zero,
@@ -2411,17 +2473,20 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                 visualDensity: VisualDensity.compact,
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(
                   color: Theme.of(context).primaryColor,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text('${_currentPage + 1}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold)),
               ),
               const SizedBox(width: 4),
               Text(l10n.customerMgmtOfTotalPagesLabel(totalPages),
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
               IconButton(
                 onPressed: _currentPage < totalPages - 1
                     ? () => _changePageV2(_currentPage + 1)
@@ -2434,8 +2499,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               ),
             ],
           ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -2445,7 +2509,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   // Form body is ProductForm (lib/widgets/product_form.dart) — same section
   // grouping/order as the View/Edit dialog (General / Pricing / Inventory /
   // Advanced Information).
-  Widget _addPanelV2() {
+  Widget _addPanelV2({required bool compact}) {
     // Width is now controlled by the Positioned wrapper in _buildV2 (fixed
     // 400 on wide screens, screen-width-minus-margins on narrow ones), so
     // this no longer hardcodes its own width.
@@ -2453,6 +2517,20 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     final form = _productFormKey.currentState;
     final itemType = form?.itemType ?? 'product';
     final showTypeToggle = form?.showTypeToggle ?? false;
+    final typeToggle = SegmentedButton<String>(
+        segments: [
+          ButtonSegment(
+              value: 'product',
+              label: Text(l10n.labelProduct),
+              icon: const Icon(Icons.inventory_2_outlined, size: 14)),
+          ButtonSegment(
+              value: 'service',
+              label: Text(l10n.labelService),
+              icon: const Icon(Icons.design_services_outlined, size: 14)),
+        ],
+        selected: {itemType},
+        onSelectionChanged: (val) => form?.setItemType(val.first),
+      );
     return Container(
       decoration: _flatCardDecorationV2(context),
       clipBehavior: Clip.antiAlias,
@@ -2482,22 +2560,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                     ],
                   ),
                 ),
-                if (showTypeToggle) ...[
+                if (!compact && showTypeToggle) ...[
                   const SizedBox(width: 8),
-                  SegmentedButton<String>(
-                    segments: [
-                      ButtonSegment(
-                          value: 'product',
-                          label: Text(l10n.labelProduct),
-                          icon: const Icon(Icons.inventory_2_outlined, size: 14)),
-                      ButtonSegment(
-                          value: 'service',
-                          label: Text(l10n.labelService),
-                          icon: const Icon(Icons.design_services_outlined, size: 14)),
-                    ],
-                    selected: {itemType},
-                    onSelectionChanged: (val) => form?.setItemType(val.first),
-                  ),
+                  typeToggle,
                 ],
                 IconButton(
                   icon: const Icon(Icons.close, size: 20),
@@ -2506,6 +2571,11 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               ],
             ),
           ),
+          if (compact && showTypeToggle)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+              child: typeToggle,
+            ),
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
@@ -2513,7 +2583,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                 child: ProductForm(
                   key: _productFormKey,
                   user: widget.user,
-                  onSubmitted: _addProductV2,
                   onChanged: () {
                     if (mounted) setState(() {});
                   },
@@ -2764,16 +2833,22 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               if (dialogContext.mounted) Navigator.pop(dialogContext);
               _showSnackBar(l10n.productMgmtUpdatedMessage);
             } finally {
-              setDialogState(() => isSaving = false);
+              if (dialogContext.mounted) setDialogState(() => isSaving = false);
             }
           }
 
           final showTypeToggle = _businessType == BusinessType.both && _columnsConfig.type;
           final screenSize = MediaQuery.of(dialogContext).size;
-          final dialogWidth = (screenSize.width * 0.55).clamp(560.0, 760.0);
+          final compact = screenSize.width < 600;
+          final dialogWidth = compact
+              ? screenSize.width - 24
+              : (screenSize.width * 0.55).clamp(560.0, 760.0);
           final dialogMaxHeight = (screenSize.height * 0.88).clamp(500.0, 880.0);
 
           return Dialog(
+            insetPadding: compact
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12)
+                : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: dialogMaxHeight),
@@ -2806,35 +2881,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                             ],
                           ),
                         ),
-                        if (showTypeToggle) ...[
-                          const SizedBox(width: 8),
-                          if (isEdit)
-                            SegmentedButton<String>(
-                              segments: [
-                                ButtonSegment(
-                                    value: 'product',
-                                    label: Text(l10n.labelProduct),
-                                    icon: const Icon(Icons.inventory_2_outlined, size: 14)),
-                                ButtonSegment(
-                                    value: 'service',
-                                    label: Text(l10n.labelService),
-                                    icon:
-                                        const Icon(Icons.design_services_outlined, size: 14)),
-                              ],
-                              selected: {itemType},
-                              onSelectionChanged: (val) =>
-                                  setDialogState(() => itemType = val.first),
-                            )
-                          else
-                            Chip(
-                              avatar: Icon(
-                                  itemType == 'service'
-                                      ? Icons.design_services_outlined
-                                      : Icons.inventory_2_outlined,
-                                  size: 14),
-                              label: Text(itemType == 'service' ? l10n.labelService : l10n.labelProduct),
-                            ),
-                        ],
                         IconButton(
                           icon: const Icon(Icons.close, size: 20),
                           onPressed: () => Navigator.pop(dialogContext),
@@ -2850,21 +2896,52 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            sectionLabel(l10n.productMgmtSectionGeneral),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: field(nameCtrl, l10n.productMgmtProductNameLabel,
-                                      Icons.inventory_2, maxLength: 100, isRequired: true),
-                                ),
-                                if (_columnsConfig.aliasName) ...[
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: field(aliasCtrl,
-                                        l10n.productMgmtAliasNameLabel, Icons.translate,
-                                        maxLength: 100),
+                            if (showTypeToggle) ...[
+                              if (isEdit)
+                                SegmentedButton<String>(
+                                  direction: screenSize.width < 360
+                                      ? Axis.vertical
+                                      : Axis.horizontal,
+                                  segments: [
+                                    ButtonSegment(
+                                      value: 'product',
+                                      label: Text(l10n.labelProduct),
+                                      icon: const Icon(Icons.inventory_2_outlined, size: 14),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'service',
+                                      label: Text(l10n.labelService),
+                                      icon: const Icon(Icons.design_services_outlined, size: 14),
+                                    ),
+                                  ],
+                                  selected: {itemType},
+                                  onSelectionChanged: (selection) =>
+                                      setDialogState(() => itemType = selection.first),
+                                )
+                              else
+                                Chip(
+                                  avatar: Icon(
+                                    itemType == 'service'
+                                        ? Icons.design_services_outlined
+                                        : Icons.inventory_2_outlined,
+                                    size: 14,
                                   ),
+                                  label: Text(itemType == 'service'
+                                      ? l10n.labelService
+                                      : l10n.labelProduct),
+                                ),
+                              const SizedBox(height: 12),
+                            ],
+                            sectionLabel(l10n.productMgmtSectionGeneral),
+                            ResponsiveFormFields(
+                              stack: compact,
+                              fields: [
+                                field(nameCtrl, l10n.productMgmtProductNameLabel,
+                                    Icons.inventory_2, maxLength: 100, isRequired: true),
+                                if (_columnsConfig.aliasName) ...[
+                                  field(aliasCtrl,
+                                      l10n.productMgmtAliasNameLabel, Icons.translate,
+                                      maxLength: 100),
                                 ],
                               ],
                             ),
@@ -2884,29 +2961,24 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                             ],
                             const SizedBox(height: 20),
                             sectionLabel(l10n.productMgmtSectionPricing),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: field(priceCtrl, l10n.productMgmtPriceLabel, Icons.attach_money,
-                                      keyboardType: const TextInputType.numberWithOptions(
-                                          decimal: true),
+                            ResponsiveFormFields(
+                              stack: compact,
+                              fields: [
+                                field(priceCtrl, l10n.productMgmtPriceLabel, Icons.attach_money,
+                                    keyboardType: const TextInputType.numberWithOptions(
+                                        decimal: true),
+                                    isPrice: true,
+                                    isRequired: true,
+                                    prefixText: '$_currencySymbol '),
+                                if (_columnsConfig.purchasePrice) ...[
+                                  field(purchaseCtrl, l10n.productMgmtPurchasePriceLabel,
+                                      Icons.shopping_cart_outlined,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                              decimal: true),
                                       isPrice: true,
                                       isRequired: true,
                                       prefixText: '$_currencySymbol '),
-                                ),
-                                if (_columnsConfig.purchasePrice) ...[
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: field(purchaseCtrl, l10n.productMgmtPurchasePriceLabel,
-                                        Icons.shopping_cart_outlined,
-                                        keyboardType:
-                                            const TextInputType.numberWithOptions(
-                                                decimal: true),
-                                        isPrice: true,
-                                        isRequired: true,
-                                        prefixText: '$_currencySymbol '),
-                                  ),
                                 ],
                               ],
                             ),
@@ -2920,37 +2992,32 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                             ],
                             if (_columnsConfig.taxRate) ...[
                               const SizedBox(height: 16),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: field(
-                                        taxCtrl, l10n.fieldTaxRateLabel, Icons.percent,
-                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                        isTaxRate: true,
-                                        isRequired: true),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Checkbox(
-                                          value: priceIncludesTax,
-                                          onChanged: !isEdit
-                                              ? null
-                                              : (v) => setDialogState(
-                                                  () => priceIncludesTax = v ?? false),
-                                        ),
-                                        Flexible(
-                                          child: Text(l10n.fieldPriceIncludesTaxLabel,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(dialogContext)
-                                                  .textTheme
-                                                  .bodyMedium),
-                                        ),
-                                      ],
-                                    ),
+                              ResponsiveFormFields(
+                                stack: compact,
+                                fields: [
+                                  field(
+                                      taxCtrl, l10n.fieldTaxRateLabel, Icons.percent,
+                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                      isTaxRate: true,
+                                      isRequired: true),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Checkbox(
+                                        value: priceIncludesTax,
+                                        onChanged: !isEdit
+                                            ? null
+                                            : (v) => setDialogState(
+                                                () => priceIncludesTax = v ?? false),
+                                      ),
+                                      Flexible(
+                                        child: Text(l10n.fieldPriceIncludesTaxLabel,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(dialogContext)
+                                                .textTheme
+                                                .bodyMedium),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -2987,30 +3054,25 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                               // Same layout as the add form: Stock | Unlimited,
                               // Low stock limit, then Unit | GST unit.
                               if (_columnsConfig.stock)
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: field(stockCtrl, l10n.labelStock, Icons.inventory,
-                                          keyboardType: TextInputType.number,
-                                          isStock: !unlimitedStock,
-                                          isRequired: !unlimitedStock,
-                                          locked: _stockLocked),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: CheckboxListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        controlAffinity: ListTileControlAffinity.leading,
-                                        value: unlimitedStock,
-                                        onChanged: !isEdit || _stockLocked
-                                            ? null
-                                            : (v) => setDialogState(
-                                                () => unlimitedStock = v ?? false),
-                                        title: Text(l10n.productMgmtUnlimitedStockLabel),
-                                        subtitle:
-                                            Text(l10n.productMgmtTrackInfiniteStockSubtitle),
-                                      ),
+                                ResponsiveFormFields(
+                                  stack: compact,
+                                  fields: [
+                                    field(stockCtrl, l10n.labelStock, Icons.inventory,
+                                        keyboardType: TextInputType.number,
+                                        isStock: !unlimitedStock,
+                                        isRequired: !unlimitedStock,
+                                        locked: _stockLocked),
+                                    CheckboxListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      controlAffinity: ListTileControlAffinity.leading,
+                                      value: unlimitedStock,
+                                      onChanged: !isEdit || _stockLocked
+                                          ? null
+                                          : (v) => setDialogState(
+                                              () => unlimitedStock = v ?? false),
+                                      title: Text(l10n.productMgmtUnlimitedStockLabel),
+                                      subtitle:
+                                          Text(l10n.productMgmtTrackInfiniteStockSubtitle),
                                     ),
                                   ],
                                 ),
@@ -3024,35 +3086,29 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                               ],
                               if (_columnsConfig.unit || _showGstFields) ...[
                                 if (_columnsConfig.stock) const SizedBox(height: 16),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
+                                ResponsiveFormFields(
+                                  stack: compact,
+                                  fields: [
                                     if (_columnsConfig.unit)
-                                      Expanded(
-                                        child: _buildUnitField(
-                                          selectedUnit: unit,
-                                          customController: customUnitCtrl,
-                                          onUnitChanged: (v) =>
-                                              setDialogState(() => unit = v),
-                                          readOnly: !isEdit,
-                                        ),
+                                      _buildUnitField(
+                                        selectedUnit: unit,
+                                        customController: customUnitCtrl,
+                                        onUnitChanged: (v) =>
+                                            setDialogState(() => unit = v),
+                                        readOnly: !isEdit,
                                       ),
-                                    if (_columnsConfig.unit && _showGstFields)
-                                      const SizedBox(width: 12),
                                     if (_showGstFields)
-                                      Expanded(
-                                        child: IgnorePointer(
-                                          ignoring: !isEdit,
-                                          child: ValueListenableBuilder<TextEditingValue>(
-                                            valueListenable: hsnCtrl,
-                                            builder: (context, hsn, _) => UqcDropdown(
-                                              value: uqc,
-                                              unit: unit,
-                                              hsn: hsn.text,
-                                              isService: itemType == 'service',
-                                              onChanged: (v) =>
-                                                  setDialogState(() => uqc = v),
-                                            ),
+                                      IgnorePointer(
+                                        ignoring: !isEdit,
+                                        child: ValueListenableBuilder<TextEditingValue>(
+                                          valueListenable: hsnCtrl,
+                                          builder: (context, hsn, _) => UqcDropdown(
+                                            value: uqc,
+                                            unit: unit,
+                                            hsn: hsn.text,
+                                            isService: itemType == 'service',
+                                            onChanged: (v) =>
+                                                setDialogState(() => uqc = v),
                                           ),
                                         ),
                                       ),
@@ -3123,7 +3179,10 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                             color: Theme.of(dialogContext).colorScheme.outlineVariant),
                       ),
                     ),
-                    child: Row(
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         if (widget.user.isAdmin())
                           OutlinedButton.icon(
@@ -3139,13 +3198,11 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                               side: const BorderSide(color: Colors.red),
                             ),
                           ),
-                        const Spacer(),
                         if (isEdit) ...[
                           OutlinedButton(
                             onPressed: () => Navigator.pop(dialogContext),
                             child: Text(l10n.actionCancel),
                           ),
-                          const SizedBox(width: 12),
                           FilledButton.icon(
                             onPressed: isSaving ? null : save,
                             icon: isSaving
@@ -3162,7 +3219,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                             onPressed: () => Navigator.pop(dialogContext),
                             child: Text(l10n.actionClose),
                           ),
-                          const SizedBox(width: 12),
                           FilledButton.icon(
                             onPressed: () => setDialogState(() => isEdit = true),
                             icon: const Icon(Icons.edit_outlined, size: 18),
@@ -3267,7 +3323,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                     width: isNarrow
                         ? constraints.maxWidth - 32
                         : 550,
-                    child: _addPanelV2(),
+                    child: _addPanelV2(compact: constraints.maxWidth < 470),
                   ),
                 ],
               ],

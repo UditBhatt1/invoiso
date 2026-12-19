@@ -105,9 +105,6 @@ class _LicencesScreenState extends ConsumerState<LicencesScreen> {
                     labelText: l10n.licencesEmailLabel,
                     helperText: l10n.licencesEmailHelp,
                     border: const OutlineInputBorder()),
-                onSubmitted: (_) {
-                  if (filled()) Navigator.pop(ctx, true);
-                },
               ),
             ],
           ),
@@ -163,12 +160,6 @@ class _LicencesScreenState extends ConsumerState<LicencesScreen> {
               const SizedBox(height: 8),
               TextField(
                 controller: controller,
-                minLines: 2,
-                maxLines: 4,
-                // Wraps so the long code is visible, but Enter applies: codes
-                // never contain line breaks.
-                textInputAction: TextInputAction.done,
-                onSubmitted: (v) => Navigator.pop(ctx, v),
                 decoration: InputDecoration(
                     labelText: l10n.licencesRenewCodeLabel, border: const OutlineInputBorder()),
               ),

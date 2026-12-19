@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:invoiso/l10n/app_localizations.dart';
 import 'package:invoiso/widgets/discovery_banner.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
@@ -40,6 +41,7 @@ import 'package:invoiso/services/pdf_service.dart';
 import 'package:invoiso/utils/formatters.dart';
 import 'package:invoiso/widgets/apply_payment_dialog.dart';
 import 'package:invoiso/widgets/customer_info_button.dart';
+import 'package:invoiso/utils/error_handler.dart';
 import 'package:invoiso/utils/session_manager.dart';
 
 import 'package:invoiso/models/user.dart';
@@ -87,6 +89,8 @@ class DashboardScreen extends ConsumerStatefulWidget {
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   int _selectedIndex = 0;
+  int _documentSourceIndex = 0;
+  bool _handlingBack = false;
   bool _reportsAdminOnly = false;
   // Reports hidden for this user (Settings → Accessibility).
   bool get _reportsLocked => _reportsAdminOnly && !_currentUser.isAdmin();
@@ -94,6 +98,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   // Purchase Bills + Suppliers hidden for this user (Settings → Accessibility).
   bool get _purchaseBillsLocked =>
       _purchaseBillsAdminOnly && !_currentUser.isAdmin();
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _sidebarExpanded = true;
   late User _currentUser;
   String? _pendingReportsStatementCustomerKey;
@@ -477,6 +482,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!await _canLeaveInvoiceForm()) return;
     if (!mounted) return;
     setState(() {
+      if (_selectedIndex != 1) _documentSourceIndex = _selectedIndex;
       _selectedIndex = 1;
       invoiceToEdit = invoice;
       _invoiceToClone = null;
@@ -493,6 +499,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!await _canLeaveInvoiceForm()) return;
     if (!mounted) return;
     setState(() {
+      if (_selectedIndex != 1) _documentSourceIndex = _selectedIndex;
       _selectedIndex = 1;
       invoiceToEdit = null;
       _invoiceToClone = invoice;
@@ -508,6 +515,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!await _canLeaveInvoiceForm()) return;
     if (!mounted) return;
     setState(() {
+      if (_selectedIndex != 1) _documentSourceIndex = _selectedIndex;
       _selectedIndex = 1;
       invoiceToEdit = null;
       _invoiceToClone = null;
@@ -524,6 +532,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!await _canLeaveInvoiceForm()) return;
     if (!mounted) return;
     setState(() {
+      if (_selectedIndex != 1) _documentSourceIndex = _selectedIndex;
       _selectedIndex = 1;
       invoiceToEdit = null;
       _invoiceToClone = quotation;
@@ -566,6 +575,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!mounted) return;
     if (index == 14) _markMarketplaceSeen();
     setState(() {
+      if (index == 1) _documentSourceIndex = _selectedIndex;
       _selectedIndex = index;
       if (index != 1) {
         invoiceToEdit = null;
@@ -591,27 +601,75 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
   }
 
+  Future<void> _backFromSection() async {
+    if (_handlingBack || _selectedIndex == 0) return;
+    final scaffold = _scaffoldKey.currentState;
+    if (scaffold?.isDrawerOpen ?? false) {
+      scaffold!.closeDrawer();
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route?.willHandlePopInternally ?? false) {
+      // An in-page view, such as the purchase bill editor, owns this entry.
+      Navigator.of(context).pop();
+      return;
+    }
+    _handlingBack = true;
+    try {
+      await _selectTab(_selectedIndex == 1 ? _documentSourceIndex : 0);
+    } finally {
+      _handlingBack = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: SessionManager.onUserActivity,
-      onPanDown: (_) => SessionManager.onUserActivity(),
-      behavior: HitTestBehavior.translucent,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.keyQ, control: true): () =>
-              _selectTab(1),
-        },
-        child: Focus(
-          focusNode: _shortcutsFocusNode,
-          child: Scaffold(
-            body: Row(
-              children: [
-                _buildSidebar(),
-                Expanded(
-                  child: buildScreen(),
-                ),
-              ],
+    return PopScope(
+      canPop: _selectedIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _backFromSection();
+      },
+      child: GestureDetector(
+        onTap: SessionManager.onUserActivity,
+        onPanDown: (_) => SessionManager.onUserActivity(),
+        behavior: HitTestBehavior.translucent,
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyQ, control: true): () =>
+                _selectTab(1),
+          },
+          child: Focus(
+            focusNode: _shortcutsFocusNode,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final useDrawer = constraints.maxWidth < 720;
+                return Scaffold(
+                  key: _scaffoldKey,
+                  appBar: useDrawer
+                      ? AppBar(
+                          toolbarHeight: 48,
+                          title: Text(_companyName ?? AppConfig.name),
+                        )
+                      : null,
+                  drawer: useDrawer
+                      ? Drawer(
+                          width: 250,
+                          child: SafeArea(
+                            child: _buildSidebar(inDrawer: true),
+                          ),
+                        )
+                      : null,
+                  body: Row(
+                    children: [
+                      if (!useDrawer) _buildSidebar(),
+                      Expanded(
+                        key: const ValueKey('dashboard-content'),
+                        child: buildScreen(),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -619,8 +677,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
   }
 
-  Widget _buildSidebar() {
-    final expanded = _sidebarExpanded;
+  Widget _buildSidebar({bool inDrawer = false}) {
+    final expanded = inDrawer || _sidebarExpanded;
     final primary = Theme.of(context).primaryColor;
     final cfg = ref.watch(appEditionConfigProvider);
     final showPurchaseBillsAndSuppliers =
@@ -664,17 +722,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           Positioned(
                             right: 6,
                             child: Tooltip(
-                              message: AppLocalizations.of(context)!
-                                  .dashboardCollapseSidebarTooltip,
+                              message: inDrawer
+                                  ? MaterialLocalizations.of(context)
+                                      .closeButtonTooltip
+                                  : AppLocalizations.of(context)!
+                                      .dashboardCollapseSidebarTooltip,
                               child: InkWell(
-                                onTap: () {
-                                  if (!mounted) return;
-                                  setState(() => _sidebarExpanded = false);
-                                },
+                                onTap: inDrawer
+                                    ? () =>
+                                        _scaffoldKey.currentState?.closeDrawer()
+                                    : () => setState(
+                                        () => _sidebarExpanded = false),
                                 borderRadius: BorderRadius.circular(6),
                                 child: Padding(
                                   padding: const EdgeInsets.all(6),
-                                  child: Icon(Icons.chevron_left_rounded,
+                                  child: Icon(
+                                      inDrawer
+                                          ? Icons.close
+                                          : Icons.chevron_left_rounded,
                                       color: Theme.of(context)
                                           .colorScheme
                                           .onSurfaceVariant,
@@ -1279,7 +1344,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final selected = _selectedIndex == index;
     final primary = Theme.of(context).primaryColor;
 
-    Future<void> onTap() => _selectTab(index);
+    Future<void> onTap() {
+      _scaffoldKey.currentState?.closeDrawer();
+      return _selectTab(index);
+    }
 
     // Use LayoutBuilder so the layout switches based on actual rendered width,
     // not just state — prevents overflow errors during the AnimatedContainer transition.
@@ -1564,9 +1632,9 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
     _loadDashboardData();
   }
 
-  Future<void> _loadDashboardData() async {
+  Future<void> _loadDashboardData({bool showLoading = true}) async {
     if (!mounted) return;
-    setState(() => isLoading = true);
+    if (showLoading) setState(() => isLoading = true);
 
     final results = await Future.wait([
       ref.read(customerRepositoryProvider).getTotalCustomerCount(), // 0
@@ -1976,7 +2044,11 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
       ),
       body: isLoading
           ? const Center(child: CircularProgressIndicator())
-          : _buildContent(),
+          : LayoutBuilder(
+              builder: (context, constraints) => constraints.maxWidth < 800
+                  ? _buildCompactDashboard()
+                  : _buildContent(),
+            ),
     );
   }
 
@@ -1991,6 +2063,104 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
       default:
         return _buildDefaultLayout();
     }
+  }
+
+  List<Widget> _dashboardStatCards() {
+    return [
+      _buildStatCard(
+          AppLocalizations.of(context)!.navCustomers,
+          totalCustomers.toString(),
+          const Color(0xFF1565C0),
+          Icons.people_outline),
+      _buildStatCard(
+        AppLocalizations.of(context)!.navProducts,
+        totalProducts.toString(),
+        const Color(0xFF2E7D32),
+        Icons.inventory_2_outlined,
+        subtitle: outOfStockProducts.isNotEmpty
+            ? AppLocalizations.of(context)!
+                .dashboardOutOfStockCountLabel(outOfStockProducts.length)
+            : null,
+        subtitleColor: Colors.red[600],
+      ),
+      _buildStatCard(
+          AppLocalizations.of(context)!.navInvoices,
+          totalInvoices.toString(),
+          const Color(0xFFE65100),
+          Icons.receipt_long_outlined),
+      _buildStatCard(
+        AppLocalizations.of(context)!.dashboardRevenueCollectedLabel,
+        '$_currencySymbol ${AmountFormat.money(totalRevenue)}',
+        const Color(0xFF6A1B9A),
+        Icons.account_balance_wallet_outlined,
+      ),
+      _buildStatCard(
+        AppLocalizations.of(context)!.dashboardOutstandingLabel,
+        '$_currencySymbol ${AmountFormat.money(totalOutstanding)}',
+        const Color(0xFFC62828),
+        Icons.hourglass_top_outlined,
+        subtitle: overdueInvoices.isNotEmpty
+            ? AppLocalizations.of(context)!
+                .dashboardOverdueCountLabel(overdueInvoices.length)
+            : null,
+        subtitleColor: Colors.red[700],
+      ),
+    ];
+  }
+
+  Widget _buildCompactDashboard() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildMarketplaceDiscoveryBanner(),
+        _buildPurchaseDiscoveryBanner(),
+        _buildLayoutDiscoveryBanner(),
+        _buildThemeDiscoveryBanner(),
+        _buildShortcutsDiscoveryBanner(),
+        _buildSupportBanner(),
+        _buildGreetingBanner(),
+        const SizedBox(height: 16),
+        for (final card in _dashboardStatCards())
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: card),
+        const SizedBox(height: 8),
+        _buildQuickActionsCard(),
+        const SizedBox(height: 16),
+        if (_dashboardLayout == 'classic' || _dashboardLayout == 'bento') ...[
+          _buildRevenueBarChart(Theme.of(context).primaryColor),
+          const SizedBox(height: 16),
+        ],
+        if (_dashboardLayout == 'classic') ...[
+          _buildRevenueDonut(),
+          const SizedBox(height: 16),
+        ],
+        if (dueSoonInvoices.isNotEmpty) ...[
+          _buildDueSoonCard(),
+          const SizedBox(height: 16),
+        ],
+        if (overdueInvoices.isNotEmpty) ...[
+          _buildOverdueCompactCard(),
+          const SizedBox(height: 16),
+        ],
+        if (outOfStockProducts.isNotEmpty) ...[
+          _buildOutOfStockCard(),
+          const SizedBox(height: 16),
+        ],
+        if (lowStockProducts.isNotEmpty) ...[
+          _buildOutOfStockCard(low: true),
+          const SizedBox(height: 16),
+        ],
+        _buildCompactRecentInvoices(limit: 5, stacked: true),
+        if (_dashboardLayout == 'simple' && _topCustomers.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _buildTopCustomersCard(),
+        ],
+        if ((_dashboardLayout == 'simple' || _dashboardLayout == 'bento') &&
+            _topProducts.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _buildTopProductsCard(),
+        ],
+      ],
+    );
   }
 
   Widget _buildDefaultLayout() {
@@ -2013,56 +2183,13 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
 
               const SizedBox(height: 28),
 
-              // ── Stats Row ────────────────────────────────────
               IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 16,
                   children: [
-                    _buildStatCard(
-                        AppLocalizations.of(context)!.navCustomers,
-                        totalCustomers.toString(),
-                        const Color(0xFF1565C0),
-                        Icons.people_outline),
-                    const SizedBox(width: 16),
-                    _buildStatCard(
-                      AppLocalizations.of(context)!.navProducts,
-                      totalProducts.toString(),
-                      const Color(0xFF2E7D32),
-                      Icons.inventory_2_outlined,
-                      subtitle: outOfStockProducts.isNotEmpty
-                          ? AppLocalizations.of(context)!
-                              .dashboardOutOfStockCountLabel(
-                                  outOfStockProducts.length)
-                          : null,
-                      subtitleColor: Colors.red[600],
-                    ),
-                    const SizedBox(width: 16),
-                    _buildStatCard(
-                        AppLocalizations.of(context)!.navInvoices,
-                        totalInvoices.toString(),
-                        const Color(0xFFE65100),
-                        Icons.receipt_long_outlined),
-                    const SizedBox(width: 16),
-                    _buildStatCard(
-                      AppLocalizations.of(context)!
-                          .dashboardRevenueCollectedLabel,
-                      '$_currencySymbol ${AmountFormat.money(totalRevenue)}',
-                      const Color(0xFF6A1B9A),
-                      Icons.account_balance_wallet_outlined,
-                    ),
-                    const SizedBox(width: 16),
-                    _buildStatCard(
-                      AppLocalizations.of(context)!.dashboardOutstandingLabel,
-                      '$_currencySymbol ${AmountFormat.money(totalOutstanding)}',
-                      const Color(0xFFC62828),
-                      Icons.hourglass_top_outlined,
-                      subtitle: overdueInvoices.isNotEmpty
-                          ? AppLocalizations.of(context)!
-                              .dashboardOverdueCountLabel(
-                                  overdueInvoices.length)
-                          : null,
-                      subtitleColor: Colors.red[700],
-                    ),
+                    for (final card in _dashboardStatCards())
+                      Expanded(child: card),
                   ],
                 ),
               ),
@@ -2577,8 +2704,11 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
           ),
         ],
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 16,
+        runSpacing: 12,
         children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2602,7 +2732,6 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
               ),
             ],
           ),
-          const Spacer(),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
@@ -2990,9 +3119,9 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
   }
 
   Future<void> _showUpdateStockDialog(Product product) async {
-    final controller = TextEditingController(text: product.stock.toString());
     final l10n = AppLocalizations.of(context)!;
-    await showDialog(
+    var quantityText = product.stock.toString();
+    final quantity = await showDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
@@ -3005,8 +3134,9 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
         ),
         content: SizedBox(
           width: 300,
-          child: TextField(
-            controller: controller,
+          child: TextFormField(
+            initialValue: quantityText,
+            onChanged: (value) => quantityText = value,
             keyboardType: TextInputType.number,
             autofocus: true,
             decoration: InputDecoration(
@@ -3022,21 +3152,25 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
               onPressed: () => Navigator.pop(ctx),
               child: Text(l10n.actionCancel)),
           FilledButton(
-            onPressed: () async {
-              final qty = int.tryParse(controller.text.trim());
+            onPressed: () {
+              final qty = int.tryParse(quantityText.trim());
               if (qty == null || qty < 0) return;
-              await ref
-                  .read(productRepositoryProvider)
-                  .updateProductStock(product.id, qty);
-              if (ctx.mounted) Navigator.pop(ctx);
-              _loadDashboardData();
+              Navigator.pop(ctx, qty);
             },
             child: Text(l10n.actionUpdate),
           ),
         ],
       ),
     );
-    controller.dispose();
+    if (quantity == null || !mounted) return;
+    try {
+      await ref
+          .read(productRepositoryProvider)
+          .updateProductStock(product.id, quantity);
+      await _loadDashboardData(showLoading: false);
+    } catch (error) {
+      if (mounted) AppError.show(context, '${l10n.commonErrorTitle}: $error');
+    }
   }
 
   // [low]: the same alert for in-stock items at/below their low-stock limit.
@@ -3195,85 +3329,83 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
 
   Widget _buildStatCard(String title, String value, Color color, IconData icon,
       {String? subtitle, Color? subtitleColor}) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06),
-              blurRadius: 12,
-              offset: const Offset(0, 3),
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
             ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: color, size: 19),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
+            child: Icon(icon, color: color, size: 19),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                            fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    if (subtitle?.isNotEmpty ?? false) ...[
+                      const SizedBox(width: 4),
+                      Icon(Icons.warning_amber_rounded,
+                          size: 11, color: subtitleColor ?? Colors.red),
+                      const SizedBox(width: 2),
+                      Flexible(
                         child: Text(
-                          title,
+                          subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                              fontWeight: FontWeight.w500),
+                              fontSize: 10,
+                              color: subtitleColor ?? Colors.red,
+                              fontWeight: FontWeight.w600),
                         ),
                       ),
-                      if (subtitle?.isNotEmpty ?? false) ...[
-                        const SizedBox(width: 4),
-                        Icon(Icons.warning_amber_rounded,
-                            size: 11, color: subtitleColor ?? Colors.red),
-                        const SizedBox(width: 2),
-                        Flexible(
-                          child: Text(
-                            subtitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 10,
-                                color: subtitleColor ?? Colors.red,
-                                fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ],
                     ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.onSurface),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.onSurface),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -4078,7 +4210,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
 
   // ── Shared: Compact Recent Invoices ─────────────────────────────────────────
 
-  Widget _buildCompactRecentInvoices({int limit = 7}) {
+  Widget _buildCompactRecentInvoices({int limit = 7, bool stacked = false}) {
     final invoices = recentInvoices.take(limit).toList();
     return Container(
       padding: const EdgeInsets.all(18),
@@ -4098,12 +4230,12 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
         children: [
           Row(
             children: [
-              Text(AppLocalizations.of(context)!.dashboardRecentInvoicesTitle,
+              Expanded(child: Text(AppLocalizations.of(context)!.dashboardRecentInvoicesTitle,
                   style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: Theme.of(context).colorScheme.onSurface)),
-              const Spacer(),
+                      color: Theme.of(context).colorScheme.onSurface))),
+              const SizedBox(width: 8),
               Text(AppLocalizations.of(context)!.dashboardLastNLabel(limit),
                   style: TextStyle(
                       fontSize: 11,
@@ -4111,8 +4243,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
             ],
           ),
           const SizedBox(height: 4),
-          // Header row
-          Padding(
+          if (!stacked) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
               children: [
@@ -4170,13 +4301,14 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
                           fontSize: 13))),
             )
           else
-            ...invoices.map(_buildCompactInvoiceRow),
+            for (final invoice in invoices)
+              _buildCompactInvoiceRow(invoice, stacked: stacked),
         ],
       ),
     );
   }
 
-  Widget _buildCompactInvoiceRow(Invoice inv) {
+  Widget _buildCompactInvoiceRow(Invoice inv, {required bool stacked}) {
     final status = inv.paymentStatus;
     final Color statusColor;
     final String statusLabel;
@@ -4209,6 +4341,33 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
               ? l10n.dashboardOverdueSectionTitle
               : l10n.paymentStatusUnpaid;
       }
+    }
+    if (stacked) {
+      return MobileCatalogRow(
+        title: inv.isDraft
+            ? l10n.invoiceDraftBadge
+            : '#${inv.invoiceNumber ?? inv.id}',
+        details: [
+          inv.customer.name,
+          _invoiceTypeLabel(context, inv.type),
+          '$_currencySymbol ${_fmtAmt(inv.total)}',
+        ],
+        badges: [
+          Text(statusLabel,
+              style: TextStyle(color: statusColor, fontWeight: FontWeight.w600)),
+        ],
+        onView: () => InvoicePdfServices.showInvoiceDetails(context, inv),
+        onEdit: inv.status != 'declined' && !_isFinalNote(inv)
+            ? () => widget.onEditInvoice(inv)
+            : null,
+        actions: [
+          if (!inv.isDraft)
+            PopupMenuItem(
+              value: () { PDFService.downloadPDF(context, inv); },
+              child: Text(l10n.actionDownloadPdf),
+            ),
+        ],
+      );
     }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 7),

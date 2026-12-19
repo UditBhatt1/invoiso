@@ -25,6 +25,7 @@ void showRestartRequiredDialog(
     builder: (context) => PopScope(
       canPop: false,
       child: AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(body),
         actions: [

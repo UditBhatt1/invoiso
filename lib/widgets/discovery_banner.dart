@@ -42,6 +42,69 @@ class DiscoveryBanner extends StatelessWidget {
     this.iconSize = 20,
   });
 
+  Widget _buildContent(BuildContext context) {
+    final message = Row(
+      crossAxisAlignment: crossAxisAlignment,
+      children: [
+        Icon(icon, color: iconColor, size: iconSize),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [title, const SizedBox(height: 2), subtitle],
+          ),
+        ),
+      ],
+    );
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        TextButton(
+          onPressed: onAction,
+          style: TextButton.styleFrom(
+            foregroundColor: actionColor,
+            backgroundColor: actionBackgroundColor,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(actionLabel,
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+        ),
+        IconButton(
+          icon: const Icon(Icons.close, size: 16),
+          color: dismissIconColor,
+          onPressed: onDismiss,
+          tooltip: AppLocalizations.of(context)!.actionDismiss,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 360) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              message,
+              const SizedBox(height: 4),
+              actions,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: crossAxisAlignment,
+          children: [
+            Expanded(child: message),
+            const SizedBox(width: 8),
+            Flexible(child: actions),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedSize(
@@ -56,45 +119,7 @@ class DiscoveryBanner extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: borderColor),
               ),
-              child: Row(
-                crossAxisAlignment: crossAxisAlignment,
-                children: [
-                  Icon(icon, color: iconColor, size: iconSize),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        title,
-                        const SizedBox(height: 2),
-                        subtitle,
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: onAction,
-                    style: TextButton.styleFrom(
-                      foregroundColor: actionColor,
-                      backgroundColor: actionBackgroundColor,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: Text(actionLabel,
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 16),
-                    color: dismissIconColor,
-                    onPressed: onDismiss,
-                    tooltip: AppLocalizations.of(context)!.actionDismiss,
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 28, minHeight: 28),
-                  ),
-                ],
-              ),
+              child: _buildContent(context),
             )
           : const SizedBox.shrink(),
     );

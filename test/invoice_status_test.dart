@@ -486,9 +486,11 @@ void main() {
   // Invoice list screen (wide layout); seeds the active + declined pair
   // unless [seed] is given.
   Future<void> pumpInvoiceList(WidgetTester tester,
-      {Future<void> Function()? seed, String filterType = 'Invoice'}) async {
+      {Future<void> Function()? seed, String filterType = 'Invoice',
+      Size size = const Size(1800, 1200),
+      ValueChanged<Invoice>? onEdit}) async {
     await tester.runAsync(seed ?? seedActiveAndDeclined);
-    tester.view.physicalSize = const Size(1800, 1200);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -500,7 +502,7 @@ void main() {
         home: Scaffold(
           body: InvoiceManagementScreenV2(
             filterType: filterType,
-            onEditInvoice: (_) {},
+            onEditInvoice: onEdit ?? (_) {},
             onCloneInvoice: (_, __) {},
             user: User(
                 id: 'u1', username: 'admin', password: '', userType: 'admin'),
@@ -509,6 +511,36 @@ void main() {
       ),
     ));
     await settle(tester);
+  }
+
+  for (final type in ['Invoice', 'Quotation', 'Receipt']) {
+    testWidgets('$type phone list shows draft and saved rows without swiping',
+        (tester) async {
+      Invoice? edited;
+      await pumpInvoiceList(tester,
+          size: const Size(360, 760), filterType: type,
+          onEdit: (invoice) => edited = invoice, seed: () async {
+        final product = await addProduct();
+        await InvoiceService.insertInvoice(doc('saved', type, product)
+          ..invoiceNumber = '001');
+        await InvoiceService.insertInvoice(doc('draft', type, product)
+          ..isDraft = true);
+      });
+      final horizontal = find.byWidgetPredicate((widget) =>
+          widget is ScrollView && widget.scrollDirection == Axis.horizontal ||
+          widget is SingleChildScrollView && widget.scrollDirection == Axis.horizontal);
+      expect(horizontal, findsNothing);
+      expect(find.text('#001'), findsOneWidget);
+      final draft = find.byKey(const ValueKey('draft'));
+      final edit = find.descendant(of: draft, matching: find.byTooltip('Edit'));
+      await tester.scrollUntilVisible(edit.hitTestable(), 150,
+          scrollable: find.byType(Scrollable).first);
+      expect(edit.hitTestable(), findsOneWidget);
+      await tester.tap(edit);
+      expect(edited?.id, 'draft');
+      expect(edited?.isDraft, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('bulk Mark Paid skips declined invoices', (tester) async {

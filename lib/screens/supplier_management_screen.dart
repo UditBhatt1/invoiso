@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/constants.dart';
 import 'package:invoiso/l10n/app_localizations.dart';
@@ -616,87 +617,83 @@ class _SupplierManagementScreenState
 
   Widget _headerBarV2() {
     final l10n = AppLocalizations.of(context)!;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return ResponsiveListToolbar(
+      primary: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Text(l10n.supplierMgmtTitle,
-                      style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: Theme.of(context).colorScheme.onSurface)),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).primaryColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text('$_totalCount',
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: Theme.of(context).primaryColor)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(l10n.supplierMgmtSubtitle,
-                  overflow: TextOverflow.ellipsis,
+              Text(l10n.supplierMgmtTitle,
                   style: TextStyle(
-                      fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-        Flexible(
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _importCsv,
-                icon: const Icon(Icons.upload_file_outlined, size: 16),
-                label: Text(l10n.actionImport),
-              ),
-              OutlinedButton.icon(
-                onPressed: _exportCsv,
-                icon: const Icon(Icons.file_download_outlined, size: 16),
-                label: Text(l10n.actionExport),
-              ),
-              IconButton(
-                onPressed: _showTrashDialog,
-                icon: const Icon(Icons.delete_sweep_outlined),
-                tooltip: l10n.invoiceMgmtTrashLabel,
-              ),
-              IconButton(
-                onPressed: _isLoading ? null : _loadPage,
-                icon: _isLoading
-                    ? const SizedBox(
-                        width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.refresh),
-                tooltip: l10n.actionRefresh,
-              ),
-              FilledButton.icon(
-                onPressed: _openAddPanelV2,
-                icon: const Icon(Icons.add, size: 18),
-                label: Text(l10n.supplierMgmtAddSupplierButton),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: Theme.of(context).colorScheme.onSurface)),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).primaryColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(20),
                 ),
+                child: Text('$_totalCount',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).primaryColor)),
               ),
             ],
           ),
-        ),
-      ],
+          const SizedBox(height: 2),
+          Text(l10n.supplierMgmtSubtitle,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ],
+      ),
+      actions: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _importCsv,
+            icon: const Icon(Icons.upload_file_outlined, size: 16),
+            label: Text(l10n.actionImport),
+          ),
+          OutlinedButton.icon(
+            onPressed: _exportCsv,
+            icon: const Icon(Icons.file_download_outlined, size: 16),
+            label: Text(l10n.actionExport),
+          ),
+          IconButton(
+            onPressed: _showTrashDialog,
+            icon: const Icon(Icons.delete_sweep_outlined),
+            tooltip: l10n.invoiceMgmtTrashLabel,
+          ),
+          IconButton(
+            onPressed: _isLoading ? null : _loadPage,
+            icon: _isLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            tooltip: l10n.actionRefresh,
+          ),
+          FilledButton.icon(
+            onPressed: _openAddPanelV2,
+            icon: const Icon(Icons.add, size: 18),
+            label: Text(l10n.supplierMgmtAddSupplierButton),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -859,78 +856,81 @@ class _SupplierManagementScreenState
     );
   }
 
-  // A plain Row with no Expanded/Wrap would overflow horizontally on a
-  // narrow window. A horizontally-scrolling Row keeps this bar's height
-  // constant and never overflows regardless of how narrow it gets.
   Widget _paginationV2() {
     final l10n = AppLocalizations.of(context)!;
     final totalPages = _totalPages == 0 ? 1 : _totalPages;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
+        border: Border(
+            top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Text(l10n.invoiceMgmtRowsPerPageLabel,
-                style: TextStyle(
-                    fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const SizedBox(width: 8),
-            DropdownButton<int>(
-              value: _pageSize,
-              underline: const SizedBox(),
-              items: [10, 25, 50, 100]
-                  .map((n) => DropdownMenuItem(value: n, child: Text('$n')))
-                  .toList(),
-              onChanged: (n) {
-                if (n == null) return;
-                setState(() {
-                  _pageSize = n;
-                  _currentPage = 0;
-                });
-                _loadPage();
-              },
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(l10n.invoiceMgmtRowsPerPageLabel,
+              style: TextStyle(
+                  fontSize: 12.5,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(width: 8),
+          DropdownButton<int>(
+            value: _pageSize,
+            underline: const SizedBox(),
+            items: [10, 25, 50, 100]
+                .map((n) => DropdownMenuItem(value: n, child: Text('$n')))
+                .toList(),
+            onChanged: (n) {
+              if (n == null) return;
+              setState(() {
+                _pageSize = n;
+                _currentPage = 0;
+              });
+              _loadPage();
+            },
+          ),
+          const SizedBox(width: 16),
+          Text(l10n.supplierMgmtTotalCountLabel(_totalCount),
+              style: TextStyle(
+                  fontSize: 12.5,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(width: 24),
+          IconButton(
+            onPressed:
+                _currentPage > 0 ? () => _changePage(_currentPage - 1) : null,
+            icon: const Icon(Icons.chevron_left),
+            iconSize: 20,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            visualDensity: VisualDensity.compact,
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: Theme.of(context).primaryColor,
+              borderRadius: BorderRadius.circular(8),
             ),
-            const SizedBox(width: 16),
-            Text(l10n.supplierMgmtTotalCountLabel(_totalCount),
-                style: TextStyle(
-                    fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const SizedBox(width: 24),
-            IconButton(
-              onPressed: _currentPage > 0 ? () => _changePage(_currentPage - 1) : null,
-              icon: const Icon(Icons.chevron_left),
-              iconSize: 20,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              visualDensity: VisualDensity.compact,
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: Theme.of(context).primaryColor,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text('${_currentPage + 1}',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(width: 4),
-            Text(l10n.customerMgmtOfTotalPagesLabel(totalPages),
-                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            IconButton(
-              onPressed:
-                  _currentPage < totalPages - 1 ? () => _changePage(_currentPage + 1) : null,
-              icon: const Icon(Icons.chevron_right),
-              iconSize: 20,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              visualDensity: VisualDensity.compact,
-            ),
-          ],
-        ),
+            child: Text('${_currentPage + 1}',
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(width: 4),
+          Text(l10n.customerMgmtOfTotalPagesLabel(totalPages),
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          IconButton(
+            onPressed: _currentPage < totalPages - 1
+                ? () => _changePage(_currentPage + 1)
+                : null,
+            icon: const Icon(Icons.chevron_right),
+            iconSize: 20,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
       ),
     );
   }
@@ -940,6 +940,29 @@ class _SupplierManagementScreenState
   // CustomScrollView (see _buildV2), so the list here is shrink-wrapped
   // (its own scrolling disabled) and the page just scrolls further if the
   // natural content (header + rows + pagination) doesn't fit the viewport.
+  Widget _mobileSupplierRow(Supplier supplier) {
+    final l10n = AppLocalizations.of(context)!;
+    final balance = _balances[supplier.id] ?? 0.0;
+    return MobileCatalogRow(
+      title: supplier.name,
+      details: [
+        if (supplier.businessName.isNotEmpty) supplier.businessName,
+        if (supplier.phone.isNotEmpty) supplier.phone,
+        if (balance > 0)
+          l10n.supplierMgmtOutstandingLabel(AmountFormat.money(balance)),
+      ],
+      onView: () => _showViewSupplierDialogV2(supplier),
+      onEdit: () => _editSupplierV2(supplier),
+      actions: [
+        if (widget.user.isAdmin())
+          PopupMenuItem<VoidCallback>(
+            value: () => _confirmSoftDelete(supplier),
+            child: Text(l10n.actionDelete),
+          ),
+      ],
+    );
+  }
+
   Widget _tableSectionV2() {
     final l10n = AppLocalizations.of(context)!;
     return Container(
@@ -948,37 +971,56 @@ class _SupplierManagementScreenState
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _tableHeaderRowV2(),
-          _isLoading && _suppliers.isEmpty
-              ? const SizedBox(
-                  height: 240, child: Center(child: CircularProgressIndicator()))
-              : _suppliers.isEmpty
-                  ? SizedBox(
-                      height: 240,
-                      child: Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.local_shipping_outlined,
-                                size: 48, color: Theme.of(context).colorScheme.outlineVariant),
-                            const SizedBox(height: 12),
-                            Text(
-                              _searchQuery.isEmpty
-                                  ? l10n.supplierMgmtNoSuppliersYetMessage
-                                  : l10n.supplierMgmtNoSuppliersMatchMessage,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < (610)) {
+                return Column(children: _suppliers.map(_mobileSupplierRow).toList());
+              }
+              return Column(
+                  children: [
+                    _tableHeaderRowV2(),
+                    if (_suppliers.isNotEmpty)
+                      ListView.builder(
+                        primary: false,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _suppliers.length,
+                        itemBuilder: (context, index) =>
+                            _tableRowV2(_suppliers[index]),
                       ),
-                    )
-                  : ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _suppliers.length,
-                      itemBuilder: (context, index) => _tableRowV2(_suppliers[index]),
+                  ],
+              );
+            },
+          ),
+          if (_suppliers.isEmpty)
+            _isLoading
+                ? const SizedBox(
+                    height: 240,
+                    child: Center(child: CircularProgressIndicator()))
+                : SizedBox(
+                    height: 240,
+                    child: Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.local_shipping_outlined,
+                              size: 48,
+                              color:
+                                  Theme.of(context).colorScheme.outlineVariant),
+                          const SizedBox(height: 12),
+                          Text(
+                            _searchQuery.isEmpty
+                                ? l10n.supplierMgmtNoSuppliersYetMessage
+                                : l10n.supplierMgmtNoSuppliersMatchMessage,
+                            style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant),
+                          ),
+                        ],
+                      ),
                     ),
+                  ),
           _paginationV2(),
         ],
       ),
@@ -999,9 +1041,10 @@ class _SupplierManagementScreenState
             padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
             child: Row(
               children: [
-                Text(isAdding ? l10n.supplierMgmtAddNewTitle : l10n.supplierMgmtEditTitle,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                const Spacer(),
+                Expanded(
+                  child: Text(isAdding ? l10n.supplierMgmtAddNewTitle : l10n.supplierMgmtEditTitle,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                ),
                 IconButton(
                   icon: const Icon(Icons.close, size: 20),
                   onPressed: () {
@@ -1188,7 +1231,7 @@ class _SupplierTrashDialogState extends ConsumerState<_SupplierTrashDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Container(
         width: 600,
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1204,9 +1247,8 @@ class _SupplierTrashDialogState extends ConsumerState<_SupplierTrashDialog> {
                   child: const Icon(Icons.delete_sweep, color: Colors.red),
                 ),
                 const SizedBox(width: 12),
-                Text(l10n.invoiceMgmtTrashLabel,
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const Spacer(),
+                Expanded(child: Text(l10n.invoiceMgmtTrashLabel,
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
                 IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
               ],
             ),
@@ -1220,8 +1262,7 @@ class _SupplierTrashDialogState extends ConsumerState<_SupplierTrashDialog> {
                 ),
               )
             else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 400),
+              Flexible(
                 child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: _suppliers.length,

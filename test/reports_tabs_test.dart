@@ -76,6 +76,56 @@ void main() {
       id: 'p$hsn', name: 'Item $hsn', description: '', price: 100, stock: 0,
       hsncode: hsn, tax_rate: 18, unlimitedStock: true);
 
+  testWidgets('phone: filters share a row and revenue fits in two columns',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: sqliteRepositoryOverrides,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const ReportsScreen(),
+      ),
+    ));
+    await settle(tester);
+
+    final filters = find.byType(DropdownButtonHideUnderline);
+    expect(filters, findsNWidgets(2));
+    final currency = tester.getRect(filters.first);
+    final period = tester.getRect(filters.last);
+    expect(currency.top, closeTo(period.top, 1));
+    expect(currency.right, lessThan(period.left));
+    expect(period.right, lessThan(390));
+
+    final l10n = AppLocalizations.of(tester.element(find.byType(ReportsScreen)))!;
+    final labels = [
+      l10n.reportsTotalBilledLabel,
+      l10n.reportsTotalCollectedLabel,
+      l10n.dashboardOutstandingLabel,
+      l10n.reportsAvgInvoiceValueLabel,
+      l10n.reportsTotalProfitLabel,
+      l10n.reportsRealizedProfitLabel,
+    ];
+    final cards = [
+      for (final label in labels)
+        tester.getRect(find.ancestor(
+          of: find.text(label),
+          matching: find.byType(Card),
+        )),
+    ];
+    for (var row = 0; row < 3; row++) {
+      final left = cards[row * 2];
+      final right = cards[row * 2 + 1];
+      expect(left.top, closeTo(right.top, 1));
+      expect(left.right, lessThan(right.left));
+      expect(right.right, lessThanOrEqualTo(390));
+      if (row > 0) expect(left.top, greaterThan(cards[row * 2 - 2].bottom));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Tax sub-tabs: HSN loads on demand, pages, filters, searches',
       (tester) async {
     await tester.runAsync(() async {
@@ -411,6 +461,43 @@ void main() {
     expect(find.descendant(of: row, matching: find.text('Y')), findsOneWidget); // ITC
     expect(find.text('PERIOD'), findsOneWidget); // uses the side-panel period
     expect(find.text('CURRENCY'), findsNothing); // purchases have no currency
+
+    // Resize the populated report to a phone and re-enable layout assertions.
+    FlutterError.onError = onError;
+    tester.view.physicalSize = const Size(360, 640);
+    await tester.pumpAndSettle();
+    const sections = ValueKey('reports-section-tabs');
+    const subtypes = ValueKey('reports-purchases-tabs');
+    final horizontalBody = find.byWidgetPredicate((widget) =>
+        widget is SingleChildScrollView &&
+        widget.scrollDirection == Axis.horizontal &&
+        widget.key != sections &&
+        widget.key != subtypes);
+    expect(horizontalBody, findsNothing);
+    final bill = find.text('SUP-77');
+    await tester.ensureVisible(bill);
+    await tester.pumpAndSettle();
+    expect(bill.hitTestable(), findsOneWidget);
+    expect(tester.getRect(bill).right, lessThanOrEqualTo(360));
+
+    final payables = find.descendant(
+        of: find.byKey(subtypes), matching: find.text('Payables'));
+    await tester.ensureVisible(payables);
+    await tester.pumpAndSettle();
+    await tester.tap(payables);
+    await settle(tester);
+    expect(find.text('Payables aging by supplier (as of today)'), findsOneWidget);
+    expect(horizontalBody, findsNothing);
+
+    final statement = find.descendant(
+        of: find.byKey(subtypes), matching: find.text('Supplier statement'));
+    await tester.ensureVisible(statement);
+    await tester.pumpAndSettle();
+    await tester.tap(statement);
+    await settle(tester);
+    expect(find.text('Select a supplier'), findsWidgets);
+    expect(horizontalBody, findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('GSTR-3B sub-tab: sales from GSTR-1 + purchase ITC, set-off',
@@ -589,5 +676,133 @@ void main() {
     // Last month's purchase bill from the earlier GSTR-3B test is ignored.
     final itc = find.ancestor(of: find.text('C Net ITC available'), matching: find.byType(Row)).first;
     expect(find.descendant(of: itc, matching: find.textContaining('0.18')), findsNothing);
+  });
+  testWidgets('phone: report bodies fit vertically and details open on tap',
+      (tester) async {
+    await tester.runAsync(() async {
+      final db = await DatabaseHelper().switchToFile('reports_phone_test.db');
+      await db.insert('products', Product(
+        id: 'p1234', name: 'Item 1234', description: '', price: 100, stock: 5,
+        hsncode: '1234', tax_rate: 18, purchasePrice: 40,
+      ).toMap());
+      final invoice = Invoice(
+        id: 'phone-invoice',
+        invoiceNumber: '001',
+        customer: Customer(id: 'phone-customer', name: 'Phone customer',
+            email: '', phone: '', address: '', gstin: ''),
+        items: [InvoiceItem(product: p('1234'), quantity: 1)],
+        date: DateTime.now(),
+        type: 'Invoice',
+        taxMode: TaxMode.perItem,
+      );
+      await InvoiceService.insertInvoice(invoice);
+      await PaymentService.addPayment(invoice: invoice, amountPaid: 25,
+          datePaid: DateTime.now(), paymentMethod: 'Cash');
+    });
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: sqliteRepositoryOverrides,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const ReportsScreen(),
+      ),
+    ));
+    await settle(tester);
+
+    Future<void> openTab(String label) async {
+      final tab = find.descendant(
+          of: find.byKey(const ValueKey('reports-section-tabs')),
+          matching: find.widgetWithText(ChoiceChip, label));
+      await tester.ensureVisible(tab);
+      await tester.pumpAndSettle();
+      await tester.tap(tab);
+      await settle(tester);
+    }
+
+    final horizontal = find.byWidgetPredicate((widget) =>
+        widget is SingleChildScrollView &&
+        widget.scrollDirection == Axis.horizontal &&
+        widget.key != const ValueKey('reports-section-tabs') &&
+        widget.key != const ValueKey('reports-tax-tabs') &&
+        widget.key != const ValueKey('reports-receivables-tabs'));
+    final monthRows = find.byType(ExpansionTile);
+    expect(monthRows, findsWidgets);
+    expect(horizontal, findsNothing);
+    await tester.ensureVisible(monthRows.first);
+    await tester.pumpAndSettle();
+    await tester.tap(monthRows.first);
+    await tester.pumpAndSettle();
+    expect(find.text('Outstanding'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await openTab('Tax');
+    expect(find.text('18%'), findsOneWidget);
+    final taxTabs = find.byKey(const ValueKey('reports-tax-tabs'));
+    expect(find.descendant(of: taxTabs, matching: find.byType(SegmentedButton<int>)),
+        findsOneWidget);
+    final taxTabScroll = tester.state<ScrollableState>(
+        find.descendant(of: taxTabs, matching: find.byType(Scrollable)));
+    expect(taxTabScroll.position.maxScrollExtent, greaterThan(0));
+    expect(horizontal, findsNothing);
+    await openTab('Daily Report');
+    expect(find.text('Daily Sales & Profit'), findsOneWidget);
+    expect(horizontal, findsNothing);
+
+    final day = find.byWidgetPredicate((widget) =>
+        widget is Text && RegExp(r'^\d{2}[/.-]\d{2}[/.-]\d{4}$').hasMatch(widget.data ?? ''));
+    expect(day, findsOneWidget);
+    await tester.ensureVisible(day);
+    await tester.pumpAndSettle();
+    await tester.tap(day);
+    await settle(tester);
+    await tester.pumpAndSettle();
+    final statusTab = find.widgetWithText(ChoiceChip, 'Invoice Status');
+    expect(statusTab.hitTestable(), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(statusTab).selected, isTrue);
+    expect(find.text('Phone customer'), findsOneWidget);
+    expect(horizontal, findsNothing);
+
+    final l10n = AppLocalizations.of(tester.element(find.byType(ReportsScreen)))!;
+    await openTab(l10n.reportsNavReceivablesLabel);
+    expect(find.text(l10n.reportsPaymentStatusBreakdownTitle), findsOneWidget);
+    expect(horizontal, findsNothing);
+    for (final (tab, row, detail) in [
+      (l10n.navCustomers, '1. Phone customer', l10n.reportsBilledLabel),
+      (l10n.navProducts, '1. Item 1234', l10n.reportsDiscountGivenColumnLabel),
+      (l10n.reportsNavCollectionsLabel, null, '#001 · Phone customer'),
+      (l10n.reportsNavInventoryLabel, 'Item 1234', l10n.reportsInventoryPurchasePriceColumnLabel),
+    ]) {
+      await openTab(tab);
+      expect(horizontal, findsNothing);
+      final entry = row == null
+          ? find.byType(ExpansionTile).first
+          : find.widgetWithText(ExpansionTile, row);
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.text(detail), findsOneWidget);
+    }
+    await openTab(l10n.navQuotations);
+    expect(find.text(l10n.reportsConversionRateLabel), findsOneWidget);
+    expect(horizontal, findsNothing);
+
+    await tester.runAsync(() async {
+      final invoice = (await InvoiceService.getInvoiceById('phone-invoice'))!;
+      await PaymentService.writeOff(invoice: invoice, date: DateTime.now(),
+          reason: 'Remaining balance waived');
+    });
+    await openTab(l10n.reportsNavWrittenOffLabel);
+    expect(horizontal, findsNothing);
+    expect(find.text('Remaining balance waived'), findsNothing);
+    final writeOff = find.widgetWithText(ExpansionTile, '#001 · Phone customer');
+    await tester.ensureVisible(writeOff);
+    await tester.pumpAndSettle();
+    await tester.tap(writeOff);
+    await tester.pumpAndSettle();
+    expect(find.text('Remaining balance waived'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

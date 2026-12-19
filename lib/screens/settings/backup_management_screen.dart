@@ -360,6 +360,7 @@ class _BackupManagementScreenState extends State<BackupManagementScreen> {
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
+        scrollable: true,
             title: Text(title),
             content: Text(message),
             actions: [
@@ -389,6 +390,7 @@ class _BackupManagementScreenState extends State<BackupManagementScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.commonSuccessTitle),
         content: Text(message),
         actions: [
@@ -406,6 +408,7 @@ class _BackupManagementScreenState extends State<BackupManagementScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.commonErrorTitle),
         content: Text(message),
         actions: [

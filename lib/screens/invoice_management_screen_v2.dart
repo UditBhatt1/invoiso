@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/common/constants.dart';
@@ -1890,14 +1891,20 @@ class _InvoiceManagementScreenV2State
         ],
         searchField,
         const SizedBox(height: 10),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             customerButton,
-            const SizedBox(width: 8),
-            filterButton,
-            if (widget.filterType == 'Invoice') const SizedBox(width: 8),
+            if (widget.filterType == 'Invoice') filterButton,
             sortButton,
-            const Spacer(),
+            if (_pageInvoices.isNotEmpty)
+              IconButton(
+                tooltip: AppLocalizations.of(context)!.invoiceMgmtSelectPageLabel,
+                onPressed: _toggleSelectAll,
+                icon: const Icon(Icons.select_all),
+              ),
             statText,
           ],
         ),
@@ -1977,7 +1984,8 @@ class _InvoiceManagementScreenV2State
   // Print are all already visible as quick icons, so the overflow menu
   // only needs to carry Duplicate + Delete. On narrow screens, none of
   // those are visible, so the menu carries all of them.
-  List<PopupMenuEntry<String>> _rowActionMenuItemsV2(Invoice invoice, bool isWide) {
+  List<PopupMenuEntry<String>> _rowActionMenuItemsV2(
+      Invoice invoice, bool isWide, {bool includeOpenActions = true}) {
     final l10n = AppLocalizations.of(context)!;
     final isDeclined = (widget.filterType == 'Invoice' || widget.filterType == 'Receipt') &&
         invoice.status == 'declined';
@@ -1985,8 +1993,9 @@ class _InvoiceManagementScreenV2State
     final isDraft = invoice.isDraft;
     return [
       if (!isWide) ...[
-        PopupMenuItem(value: 'view', child: _MenuRow(Icons.visibility_outlined, l10n.actionView, Colors.green)),
-        if ((!_isReturnType || isDraft) && !isDeclined)
+        if (includeOpenActions)
+          PopupMenuItem(value: 'view', child: _MenuRow(Icons.visibility_outlined, l10n.actionView, Colors.green)),
+        if (includeOpenActions && (!_isReturnType || isDraft) && !isDeclined)
           PopupMenuItem(value: 'edit', child: _MenuRow(Icons.edit_outlined, l10n.actionEdit, Colors.blue)),
         if (widget.filterType == 'Invoice' && !isDeclined && !isDraft)
           PopupMenuItem(
@@ -2251,6 +2260,83 @@ class _InvoiceManagementScreenV2State
     );
   }
 
+  Widget _mobileInvoiceRow(Invoice invoice) {
+    final l10n = AppLocalizations.of(context)!;
+    final draft = invoice.isDraft;
+    final declined =
+        (widget.filterType == 'Invoice' || widget.filterType == 'Receipt') &&
+            invoice.status == 'declined';
+    final canEdit = (!_isReturnType || draft) && !declined;
+    final selected = _selectedIds.contains(invoice.id);
+    final selecting = _selectedIds.isNotEmpty;
+    final number = draft
+        ? l10n.invoiceDraftBadge
+        : '#${invoice.invoiceNumber ?? invoice.id}';
+    final customer = invoice.customer.name.trim();
+    String money(double amount) =>
+        '${invoice.currencySymbol} ${AmountFormat.money(amount)}';
+    String date(DateTime value) =>
+        AppFormatters.formatShortDate(value, pattern: _datePattern);
+    return MobileCatalogRow(
+      key: ValueKey(invoice.id),
+      title: customer.isEmpty ? number : customer,
+      details: [
+        if (customer.isNotEmpty) number,
+        date(invoice.date),
+        money(invoice.total),
+        if (invoice.dueDate case final dueDate?)
+          '${l10n.createInvoiceDueDateLabel} ${date(dueDate)}',
+        if (!draft &&
+            !declined &&
+            widget.filterType == 'Invoice' &&
+            invoice.outstandingBalance > InvoiceCalculator.moneyEpsilon)
+          '${l10n.invoiceMgmtColOutstanding} ${money(invoice.outstandingBalance)}',
+        if (_isReturnType)
+          if (invoice.originalInvoiceNumber case final original?)
+            l10n.returnAgainstInvoiceShort(original),
+      ],
+      badges: [
+        if (declined)
+          _statusPill(l10n.invoiceStatusDeclinedBadge, Colors.red)
+        else if (!draft && widget.filterType == 'Invoice')
+          _invoicePaymentBadge(invoice)
+        else if (!draft && widget.filterType == 'Quotation')
+          _buildQuotationStatusChip(invoice.status),
+        if (_notesByInvoice[invoice.id] case final notes?)
+          _linkedNotesChips(invoice, notes),
+      ],
+      onView: () => selecting ? _toggleOne(invoice.id) : _viewInvoice(invoice),
+      onEdit: canEdit ? () => widget.onEditInvoice(invoice) : null,
+      selected: selected,
+      onLongPress: () => _toggleOne(invoice.id),
+      leading: selecting
+          ? Checkbox(value: selected, onChanged: (_) => _toggleOne(invoice.id))
+          : null,
+      moreActions: PopupMenuButton<String>(
+        tooltip: l10n.invoiceMgmtMoreActionsTooltip,
+        onSelected: (action) => _handleRowActionV2(action, invoice),
+        itemBuilder: (_) =>
+            _rowActionMenuItemsV2(invoice, false, includeOpenActions: false),
+      ),
+    );
+  }
+
+  Widget _invoicePaymentBadge(Invoice invoice) {
+    final l10n = AppLocalizations.of(context)!;
+    if (invoice.status == 'declined') {
+      return _statusPill(l10n.invoiceStatusDeclinedBadge, Colors.red);
+    }
+    if (invoice.isWrittenOff && invoice.paymentStatus == PaymentStatus.paid) {
+      return _statusPill(
+        invoice.amountPaid > InvoiceCalculator.moneyEpsilon
+            ? l10n.paymentPartlyWrittenOffLabel
+            : l10n.paymentWrittenOffLabel,
+        const Color(0xFFEA580C),
+      );
+    }
+    return _buildPaymentStatusChip(invoice.paymentStatus);
+  }
+
   Widget _invoiceRowV2(Invoice invoice, int index, bool isEven, bool isWide) {
     final isSelected = _selectedIds.contains(invoice.id);
     return Container(
@@ -2421,15 +2507,7 @@ class _InvoiceManagementScreenV2State
               width: 76,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: invoice.status == 'declined'
-                    ? _statusPill(AppLocalizations.of(context)!.invoiceStatusDeclinedBadge, Colors.red)
-                    : invoice.isWrittenOff && invoice.paymentStatus == PaymentStatus.paid
-                        ? _statusPill(
-                            invoice.amountPaid > InvoiceCalculator.moneyEpsilon
-                                ? AppLocalizations.of(context)!.paymentPartlyWrittenOffLabel
-                                : AppLocalizations.of(context)!.paymentWrittenOffLabel,
-                            const Color(0xFFEA580C))
-                        : _buildPaymentStatusChip(invoice.paymentStatus),
+                child: _invoicePaymentBadge(invoice),
               ),
             ),
             Expanded(
@@ -2462,18 +2540,21 @@ class _InvoiceManagementScreenV2State
     );
   }
 
-  Widget _paginationV2(bool isWide) {
+  Widget _paginationV2(bool isWide, {required bool mobile}) {
     final l10n = AppLocalizations.of(context)!;
     final left = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(l10n.invoiceMgmtRowsPerPageLabel,
-            style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 13)),
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface, fontSize: 13)),
         const SizedBox(width: 8),
         DropdownButton<int>(
           value: _pageSize,
           underline: const SizedBox(),
-          items: [10, 25, 50, 100].map((n) => DropdownMenuItem(value: n, child: Text('$n'))).toList(),
+          items: [10, 25, 50, 100]
+              .map((n) => DropdownMenuItem(value: n, child: Text('$n')))
+              .toList(),
           onChanged: (n) {
             if (n == null) return;
             setState(() {
@@ -2486,46 +2567,59 @@ class _InvoiceManagementScreenV2State
       ],
     );
 
-    final right = Row(
-      mainAxisSize: MainAxisSize.min,
+    Widget pageButton(IconData icon, String label, VoidCallback? onPressed) =>
+        mobile
+            ? IconButton.outlined(
+                onPressed: onPressed,
+                icon: Icon(icon, size: 18),
+                tooltip: label,
+              )
+            : OutlinedButton.icon(
+                onPressed: onPressed,
+                icon: Icon(icon, size: 18),
+                label: Text(label),
+              );
+    void goTo(int page) {
+      setState(() => _currentPage = page);
+      _loadPage();
+    }
+
+    final right = Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        OutlinedButton.icon(
-          onPressed: _currentPage > 0
-              ? () {
-                  setState(() => _currentPage--);
-                  _loadPage();
-                }
-              : null,
-          icon: const Icon(Icons.chevron_left, size: 18),
-          label: Text(l10n.actionPrevious),
-        ),
-        const SizedBox(width: 12),
+        pageButton(Icons.chevron_left, l10n.actionPrevious,
+            _currentPage > 0 ? () => goTo(_currentPage - 1) : null),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
             color: Theme.of(context).primaryColor.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Theme.of(context).primaryColor.withValues(alpha: 0.3)),
+            border: Border.all(
+                color: Theme.of(context).primaryColor.withValues(alpha: 0.3)),
           ),
-          child: Text(l10n.invoiceMgmtPageOfLabel(_currentPage + 1, _totalPages > 0 ? _totalPages : 1),
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Theme.of(context).primaryColor)),
+          child: Text(
+              l10n.invoiceMgmtPageOfLabel(
+                  _currentPage + 1, _totalPages > 0 ? _totalPages : 1),
+              style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).primaryColor)),
         ),
-        const SizedBox(width: 12),
-        OutlinedButton.icon(
-          onPressed: (_currentPage + 1 < _totalPages)
-              ? () {
-                  setState(() => _currentPage++);
-                  _loadPage();
-                }
-              : null,
-          icon: const Icon(Icons.chevron_right, size: 18),
-          label: Text(l10n.actionNext),
-        ),
+        pageButton(
+            Icons.chevron_right,
+            l10n.actionNext,
+            _currentPage + 1 < _totalPages
+                ? () => goTo(_currentPage + 1)
+                : null),
       ],
     );
 
     if (isWide) {
-      return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [left, right]);
+      return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [left, right]);
     }
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
@@ -2653,105 +2747,145 @@ class _InvoiceManagementScreenV2State
   Widget _buildV2(BuildContext context) {
     return LayoutBuilder(builder: (context, outerConstraints) {
       final isWide = outerConstraints.maxWidth >= 1000;
+      final mobile = !isWide;
 
+      final controls = <Widget>[
+        Container(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          padding: EdgeInsets.all(isWide ? 20 : 12),
+          child: _searchFilterRowV2(isWide),
+        ),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: _selectedIds.isEmpty
+              ? const SizedBox.shrink(key: ValueKey('no_selection'))
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: _bulkActionsBarV2(),
+                ),
+        ),
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: AppLayout.maxWidthWide),
+            child: DiscoveryBanner(
+              visible: _showReturnsBanner,
+              margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+              icon: Icons.assignment_return_outlined,
+              iconColor: const Color(0xFFEA580C),
+              backgroundColor: const Color(0xFFFFF7ED),
+              borderColor: const Color(0xFFFED7AA),
+              title: Text(
+                AppLocalizations.of(context)!.returnsBannerTitle,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: Color(0xFF9A3412)),
+              ),
+              subtitle: Text(
+                AppLocalizations.of(context)!.returnsBannerSubtitle,
+                style: const TextStyle(fontSize: 12, color: Color(0xFFC2410C)),
+              ),
+              actionLabel: AppLocalizations.of(context)!.actionGotIt,
+              onAction: _dismissReturnsBanner,
+              actionColor: const Color(0xFFEA580C),
+              onDismiss: _dismissReturnsBanner,
+              dismissIconColor: const Color(0xFFFDBA74),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ];
+      final records = Card(
+        elevation: 2,
+        shadowColor: Colors.black.withValues(alpha: 0.1),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            if (isWide) _tableHeaderRowV2(isWide),
+            for (final (index, invoice) in _pageInvoices.indexed)
+              if (mobile)
+                _mobileInvoiceRow(invoice)
+              else
+                _invoiceRowV2(invoice, (_currentPage * _pageSize) + index + 1,
+                    index.isEven, isWide),
+          ],
+        ),
+      );
+      final footer = Container(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        padding:
+            EdgeInsets.symmetric(vertical: mobile ? 8 : 14, horizontal: 20),
+        child: _paginationV2(isWide, mobile: mobile),
+      );
       return Scaffold(
-        backgroundColor: Theme.of(context).brightness == Brightness.dark ? null : Colors.grey[50],
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? null
+            : Colors.grey[50],
         appBar: AppBar(
-          title: Text(AppLocalizations.of(context)!.invoiceMgmtManagementTitle(widget.filterType)),
-          backgroundColor: Theme.of(context).appBarTheme.backgroundColor ?? Theme.of(context).primaryColor,
+          title: Text(AppLocalizations.of(context)!
+              .invoiceMgmtManagementTitle(widget.filterType)),
+          backgroundColor: Theme.of(context).appBarTheme.backgroundColor ??
+              Theme.of(context).primaryColor,
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: false,
           actions: [..._headerBarV2(isWide), const SizedBox(width: 8)],
         ),
-        body: Column(
-          children: [
-            Container(
-              color: Theme.of(context).colorScheme.surfaceContainer,
-              padding: const EdgeInsets.all(20),
-              child: _searchFilterRowV2(isWide),
-            ),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: _selectedIds.isEmpty
-                  ? const SizedBox.shrink(key: ValueKey('no_selection'))
-                  : Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                      child: _bulkActionsBarV2(),
-                    ),
-            ),
-            Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: AppLayout.maxWidthWide),
-                child: DiscoveryBanner(
-                  visible: _showReturnsBanner,
-                  margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                  icon: Icons.assignment_return_outlined,
-                  iconColor: const Color(0xFFEA580C),
-                  backgroundColor: const Color(0xFFFFF7ED),
-                  borderColor: const Color(0xFFFED7AA),
-                  title: Text(
-                    AppLocalizations.of(context)!.returnsBannerTitle,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                        color: Color(0xFF9A3412)),
-                  ),
-                  subtitle: Text(
-                    AppLocalizations.of(context)!.returnsBannerSubtitle,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFFC2410C)),
-                  ),
-                  actionLabel: AppLocalizations.of(context)!.actionGotIt,
-                  onAction: _dismissReturnsBanner,
-                  actionColor: const Color(0xFFEA580C),
-                  onDismiss: _dismissReturnsBanner,
-                  dismissIconColor: const Color(0xFFFDBA74),
+        body: mobile
+            ? SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...controls,
+                    if (_isLoadingPage)
+                      const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (_pageInvoices.isEmpty)
+                      Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: _emptyStateV2())
+                    else ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: records,
+                      ),
+                      footer,
+                    ],
+                  ],
                 ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _isLoadingPage
-                ? const Expanded(child: Center(child: CircularProgressIndicator()))
-                : Expanded(
-                    child: _pageInvoices.isEmpty
-                        ? _emptyStateV2()
-                        : Align(
-                            alignment: Alignment.topCenter,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: AppLayout.maxWidthWide),
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.symmetric(horizontal: 20),
-                                child: Card(
-                                  elevation: 2,
-                                  shadowColor: Colors.black.withValues(alpha: 0.1),
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: Column(
-                                    children: [
-                                      _tableHeaderRowV2(isWide),
-                                      ..._pageInvoices.asMap().entries.map((entry) {
-                                        final invoice = entry.value;
-                                        final index = entry.key;
-                                        final globalIndex = (_currentPage * _pageSize) + index + 1;
-                                        return _invoiceRowV2(invoice, globalIndex, index.isEven, isWide);
-                                      }),
-                                    ],
+              )
+            : Column(
+                children: [
+                  ...controls,
+                  Expanded(
+                    child: _isLoadingPage
+                        ? const Center(child: CircularProgressIndicator())
+                        : _pageInvoices.isEmpty
+                            ? _emptyStateV2()
+                            : Align(
+                                alignment: Alignment.topCenter,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                      maxWidth: AppLayout.maxWidthWide),
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 20),
+                                    child: records,
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
                   ),
-            if (_pageInvoices.isNotEmpty)
-              Container(
-                color: Theme.of(context).colorScheme.surfaceContainer,
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
-                child: _paginationV2(isWide),
+                  if (_pageInvoices.isNotEmpty) footer,
+                ],
               ),
-          ],
-        ),
       );
     });
   }
@@ -3334,7 +3468,7 @@ class _TrashDialogState extends ConsumerState<_TrashDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Container(
         width: 700,
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3350,10 +3484,9 @@ class _TrashDialogState extends ConsumerState<_TrashDialog> {
                   child: const Icon(Icons.delete_sweep, color: Colors.red),
                 ),
                 const SizedBox(width: 12),
-                Text(AppLocalizations.of(context)!.invoiceMgmtTrashLabel,
+                Expanded(child: Text(AppLocalizations.of(context)!.invoiceMgmtTrashLabel,
                     style:
-                        const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const Spacer(),
+                        const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
@@ -3370,8 +3503,7 @@ class _TrashDialogState extends ConsumerState<_TrashDialog> {
                 ),
               )
             else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 400),
+              Flexible(
                 child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: _invoices.length,
@@ -3382,7 +3514,8 @@ class _TrashDialogState extends ConsumerState<_TrashDialog> {
                       leading:
                           Icon(Icons.receipt_long, color: Theme.of(context).colorScheme.onSurfaceVariant),
                       title: Text('#${inv.invoiceNumber ?? inv.id} — ${inv.customer.name}'),
-                      subtitle: Row(
+                      subtitle: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(AppFormatters.formatShortDate(inv.date,
                               pattern: widget.datePattern)),
@@ -3434,20 +3567,16 @@ class _TrashDialogState extends ConsumerState<_TrashDialog> {
                           // A trashed final credit note was voided (stock and
                           // credit reversed), so no restore; drafts restore.
                           if (inv.type != 'Credit Note' || inv.isDraft)
-                            TextButton.icon(
+                            IconButton(
                               onPressed: () => _restore(inv),
-                              icon: const Icon(Icons.restore, size: 16),
-                              label: Text(AppLocalizations.of(context)!.actionRestore),
-                              style: TextButton.styleFrom(
-                                  foregroundColor: Colors.green),
+                              icon: const Icon(Icons.restore, color: Colors.green),
+                              tooltip: AppLocalizations.of(context)!.actionRestore,
                             ),
                           const SizedBox(width: 4),
-                          TextButton.icon(
+                          IconButton(
                             onPressed: () => _permanentDelete(inv),
-                            icon: const Icon(Icons.delete_forever, size: 16),
-                            label: Text(AppLocalizations.of(context)!.actionDelete),
-                            style: TextButton.styleFrom(
-                                foregroundColor: Colors.red),
+                            icon: const Icon(Icons.delete_forever, color: Colors.red),
+                            tooltip: AppLocalizations.of(context)!.actionDelete,
                           ),
                         ],
                       ),

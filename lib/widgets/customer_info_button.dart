@@ -75,36 +75,38 @@ class CustomerInfoButton extends StatelessWidget {
               ),
 
               // Contact details body
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (!hasAny)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          l10n.customerInfoButtonNoContactMessage,
-                          style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                              fontSize: 13),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!hasAny)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            l10n.customerInfoButtonNoContactMessage,
+                            style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                                fontSize: 13),
+                          ),
                         ),
-                      ),
-                    if (c.phone.isNotEmpty)
-                      _infoRow(context, Icons.phone_outlined,
-                          l10n.fieldPhoneLabel, c.phone, Colors.green),
-                    if (c.email.isNotEmpty)
-                      _infoRow(context, Icons.email_outlined,
-                          l10n.fieldEmailLabel, c.email, Colors.blue),
-                    if (c.address.isNotEmpty)
-                      _infoRow(context, Icons.location_on_outlined,
-                          l10n.fieldAddressLabel, c.address, Colors.orange),
-                    if (c.gstin.isNotEmpty)
-                      _infoRow(context, Icons.badge_outlined,
-                          l10n.fieldGstinLabel, c.gstin, Colors.purple),
-                  ],
+                      if (c.phone.isNotEmpty)
+                        _infoRow(context, Icons.phone_outlined,
+                            l10n.fieldPhoneLabel, c.phone, Colors.green),
+                      if (c.email.isNotEmpty)
+                        _infoRow(context, Icons.email_outlined,
+                            l10n.fieldEmailLabel, c.email, Colors.blue),
+                      if (c.address.isNotEmpty)
+                        _infoRow(context, Icons.location_on_outlined,
+                            l10n.fieldAddressLabel, c.address, Colors.orange),
+                      if (c.gstin.isNotEmpty)
+                        _infoRow(context, Icons.badge_outlined,
+                            l10n.fieldGstinLabel, c.gstin, Colors.purple),
+                    ],
+                  ),
                 ),
               ),
 

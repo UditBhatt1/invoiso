@@ -22,6 +22,7 @@ class UpdateDialog extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
 
     return AlertDialog(
+      scrollable: true,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
       title: Row(
@@ -90,17 +91,19 @@ class UpdateDialog extends StatelessWidget {
       BuildContext context, String label, String version, Color versionColor) {
     return Row(
       children: [
-        SizedBox(
-          width: 120,
+        Expanded(
           child: Text(label,
               style: TextStyle(
                   fontSize: 13,
                   color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ),
-        Text(
-          version,
-          style: TextStyle(
-              fontSize: 13, fontWeight: FontWeight.w600, color: versionColor),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            version,
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: versionColor),
+          ),
         ),
       ],
     );

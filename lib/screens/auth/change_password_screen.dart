@@ -25,11 +25,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
   final _currentPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  // Explicit FocusNodes give each field a place in the focus tree and let
-  // us chain them together below. Without these (and the
-  // FocusTraversalGroup/textInputAction wiring further down), there's no
-  // defined tab order for Flutter to follow, so pressing Tab or Enter
-  // doesn't move focus between the fields.
+  // Explicit nodes keep the password field traversal order stable.
   final _currentPasswordFocus = FocusNode();
   final _newPasswordFocus = FocusNode();
   final _confirmPasswordFocus = FocusNode();
@@ -219,8 +215,6 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                         focusNode: _currentPasswordFocus,
                         autofocus: true,
                         obscureText: _obscurePassword,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _newPasswordFocus.requestFocus(),
                         decoration: InputDecoration(
                             labelText: 'Current Password',
                             prefixIcon: Icon(Icons.lock_outline),
@@ -242,8 +236,6 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                       focusNode: _newPasswordFocus,
                       autofocus: widget.forced,
                       obscureText: _obscurePassword,
-                      textInputAction: TextInputAction.next,
-                      onSubmitted: (_) => _confirmPasswordFocus.requestFocus(),
                       decoration: InputDecoration(
                           labelText: 'New Password (min 8 characters)',
                           prefixIcon: const Icon(Icons.lock),
@@ -264,8 +256,6 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                       controller: _confirmPasswordController,
                       focusNode: _confirmPasswordFocus,
                       obscureText: _obscurePassword,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _isLoading ? null : _changePassword(),
                       decoration: InputDecoration(
                           labelText: 'Confirm New Password',
                           prefixIcon: const Icon(Icons.lock),

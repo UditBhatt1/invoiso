@@ -398,11 +398,13 @@ class _InvoiceAttachmentsScreenState extends State<InvoiceAttachmentsScreen>
             children: [
               Icon(Icons.info_outline, size: 16, color: scheme.onSurfaceVariant),
               const SizedBox(width: 6),
-              Text(
-                public
-                    ? l10n.attachmentsCustomerSubtitle
-                    : l10n.attachmentsPrivateSubtitle,
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              Expanded(
+                child: Text(
+                  public
+                      ? l10n.attachmentsCustomerSubtitle
+                      : l10n.attachmentsPrivateSubtitle,
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                ),
               ),
             ],
           ),

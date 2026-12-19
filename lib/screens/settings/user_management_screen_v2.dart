@@ -1,3 +1,4 @@
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/providers/repositories.dart';
@@ -248,14 +249,14 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                             children: [
                               Icon(Icons.person, color: Colors.blue.shade700),
                               const SizedBox(width: 8),
-                              Text(
+                              Expanded(child: Text(
                                 l10n.userMgmtUserColonLabel(username),
                                 style: TextStyle(
                                   fontWeight: FontWeight.w600,
                                   color: Colors.blue.shade700,
                                   fontSize: 15,
                                 ),
-                              ),
+                              )),
                             ],
                           ),
                         ),
@@ -839,8 +840,7 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
     required IconData icon,
     required Color accent,
   }) {
-    return Expanded(
-      child: Container(
+    return Container(
         padding: const EdgeInsets.all(16),
         decoration: _flatCardDecorationV2(context),
         child: Row(
@@ -876,13 +876,13 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
             ),
           ],
         ),
-      ),
     );
   }
 
-  Widget _statCardsRowV2() {
-    return Row(
-      children: [
+  Widget _statCardsRowV2(bool compact) {
+    return ResponsiveFormFields(
+      stack: compact,
+      fields: [
         _statCardV2(
           label: 'Total Users',
           value: '${_users.length}',
@@ -890,7 +890,6 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
           icon: Icons.groups_outlined,
           accent: Theme.of(context).primaryColor,
         ),
-        const SizedBox(width: 12),
         _statCardV2(
           label: 'Admin Users',
           value: '$_adminCountV2',
@@ -898,7 +897,6 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
           icon: Icons.admin_panel_settings_outlined,
           accent: Colors.purple,
         ),
-        const SizedBox(width: 12),
         _statCardV2(
           label: 'Regular Users',
           value: '$_regularCountV2',
@@ -1065,7 +1063,7 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
     );
   }
 
-  Widget _tableHeaderRowV2() {
+  Widget _tableHeaderRowV2({required bool compact}) {
     TextStyle style = TextStyle(
         fontSize: 11,
         fontWeight: FontWeight.w700,
@@ -1100,11 +1098,15 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                 },
               ),
             ),
-          Expanded(flex: 3, child: Text(AppLocalizations.of(context)!.userMgmtColUser, style: style)),
-          Expanded(flex: 2, child: Text(AppLocalizations.of(context)!.userMgmtColRole, style: style)),
-          SizedBox(
-              width: 164,
-              child: Text(AppLocalizations.of(context)!.customerMgmtColActions, style: style)),
+          if (compact)
+            Expanded(child: Text(AppLocalizations.of(context)!.invoiceCsvColumnsSelectAll, style: style))
+          else ...[
+            Expanded(flex: 3, child: Text(AppLocalizations.of(context)!.userMgmtColUser, style: style)),
+            Expanded(flex: 2, child: Text(AppLocalizations.of(context)!.userMgmtColRole, style: style)),
+            SizedBox(
+                width: 164,
+                child: Text(AppLocalizations.of(context)!.customerMgmtColActions, style: style)),
+          ],
         ],
       ),
     );
@@ -1253,13 +1255,13 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
           top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         ),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-          Row(
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (widget.currentUser.isAdmin())
                 PopupMenuButton<String>(
@@ -1272,9 +1274,11 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                     PopupMenuItem(
                       value: 'delete',
                       enabled: _selectedIdsV2.isNotEmpty,
-                      child: Row(
+                      child: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                          const Icon(Icons.delete_outline,
+                              color: Colors.red, size: 18),
                           const SizedBox(width: 8),
                           Text(l10n.userMgmtDeleteSelectedMenuLabel,
                               style: const TextStyle(color: Colors.red)),
@@ -1291,14 +1295,17 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
               Text(
                   l10n.userMgmtShowingRangeLabel(
                       total == 0 ? 0 : _currentPageV2 * _pageSizeV2 + 1,
-                      (_currentPageV2 * _pageSizeV2 + _pageSizeV2).clamp(0, total),
+                      (_currentPageV2 * _pageSizeV2 + _pageSizeV2)
+                          .clamp(0, total),
                       total),
                   style: TextStyle(
-                      fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                      fontSize: 12.5,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ],
           ),
           const SizedBox(width: 24),
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               IconButton(
                 onPressed: _currentPageV2 > 0
@@ -1311,17 +1318,20 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                 visualDensity: VisualDensity.compact,
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(
                   color: Theme.of(context).primaryColor,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text('${_currentPageV2 + 1}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold)),
               ),
               const SizedBox(width: 4),
               Text(l10n.customerMgmtOfTotalPagesLabel(totalPages),
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
               IconButton(
                 onPressed: _currentPageV2 < totalPages - 1
                     ? () => setState(() => _currentPageV2++)
@@ -1334,9 +1344,40 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
               ),
             ],
           ),
-          ],
-        ),
+        ],
       ),
+    );
+  }
+
+  Widget _mobileUserRow(User user) {
+    final l10n = AppLocalizations.of(context)!;
+    return MobileCatalogRow(
+      title: user.username,
+      details: const [],
+      badges: [_buildUserTypeChip(user.userType)],
+      leading: Checkbox(
+        value: _selectedIdsV2.contains(user.id),
+        onChanged: (selected) => setState(() {
+          if (selected == true) {
+            _selectedIdsV2.add(user.id);
+          } else {
+            _selectedIdsV2.remove(user.id);
+          }
+        }),
+      ),
+      onView: () => _showViewUserDialogV2(user),
+      onEdit: () => _editUserV2(user),
+      actions: [
+        PopupMenuItem(
+          value: () => _showChangePasswordDialog(user.id, user.username),
+          child: Text(l10n.userMgmtChangePasswordTitle),
+        ),
+        if (user.id != widget.currentUser.id)
+          PopupMenuItem(
+            value: () => _deleteUserV2(user),
+            child: Text(l10n.actionDelete),
+          ),
+      ],
     );
   }
 
@@ -1345,7 +1386,7 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
   // CustomScrollView (see _buildV2), so the list here is shrink-wrapped
   // (its own scrolling disabled) and the page just scrolls further if the
   // natural content (header + rows + pagination) doesn't fit the viewport.
-  Widget _tableSectionV2() {
+  Widget _tableSectionV2(bool compact) {
     final pageItems = _pagedUsersV2();
     return Container(
       decoration: _flatCardDecorationV2(context),
@@ -1353,10 +1394,12 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _tableHeaderRowV2(),
+          if (!compact || pageItems.isNotEmpty)
+            _tableHeaderRowV2(compact: compact),
           _isLoading && _users.isEmpty
               ? const SizedBox(
-                  height: 240, child: Center(child: CircularProgressIndicator()))
+                  height: 240,
+                  child: Center(child: CircularProgressIndicator()))
               : pageItems.isEmpty
                   ? SizedBox(
                       height: 240,
@@ -1366,11 +1409,17 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                           children: [
                             Icon(Icons.person_search_outlined,
                                 size: 48,
-                                color: Theme.of(context).colorScheme.outlineVariant),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant),
                             const SizedBox(height: 12),
-                            Text(AppLocalizations.of(context)!.userMgmtNoUsersFoundMessage,
+                            Text(
+                                AppLocalizations.of(context)!
+                                    .userMgmtNoUsersFoundMessage,
                                 style: TextStyle(
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant)),
                           ],
                         ),
                       ),
@@ -1379,7 +1428,9 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: pageItems.length,
-                      itemBuilder: (context, index) => _tableRowV2(pageItems[index]),
+                      itemBuilder: (context, index) => compact
+                          ? _mobileUserRow(pageItems[index])
+                          : _tableRowV2(pageItems[index]),
                     ),
           _paginationV2(),
         ],
@@ -1685,7 +1736,7 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                           children: [
                             _headerBarV2(),
                             const SizedBox(height: 12),
-                            _statCardsRowV2(),
+                            _statCardsRowV2(constraints.maxWidth < 520),
                             const SizedBox(height: 12),
                             Container(
                               padding: const EdgeInsets.all(12),
@@ -1700,7 +1751,7 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       sliver: SliverToBoxAdapter(
-                        child: _tableSectionV2(),
+                        child: _tableSectionV2(constraints.maxWidth < 600),
                       ),
                     ),
                   ],

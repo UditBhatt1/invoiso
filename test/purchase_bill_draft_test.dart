@@ -9,10 +9,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:invoiso/database/database_helper.dart';
+import 'package:invoiso/database/invoice_service.dart';
+import 'package:invoiso/database/payment_service.dart';
 import 'package:invoiso/database/product_service.dart';
 import 'package:invoiso/database/purchase_bill_service.dart';
+import 'package:invoiso/database/report_service.dart';
 import 'package:invoiso/database/supplier_payment_service.dart';
 import 'package:invoiso/database/supplier_service.dart';
+import 'package:invoiso/models/customer.dart';
+import 'package:invoiso/models/invoice.dart';
+import 'package:invoiso/models/invoice_item.dart';
 import 'package:invoiso/models/product.dart';
 import 'package:invoiso/models/purchase_bill.dart';
 import 'package:invoiso/models/purchase_bill_item.dart';
@@ -81,6 +87,81 @@ void main() {
     final db = await DatabaseHelper().database;
     return (await db.query('stock_transactions')).length;
   }
+
+  Invoice sale(String id, Product product, double quantity, DateTime date) =>
+      Invoice(
+        id: id,
+        customer: Customer(
+          id: 'c1',
+          name: 'Walk-in customer',
+          email: '',
+          phone: '',
+          address: '',
+          gstin: '',
+        ),
+        items: [InvoiceItem(product: product, quantity: quantity)],
+        date: date,
+        type: 'Invoice',
+      );
+
+  test('purchase, sale and payment stay in sync after reopening', () async {
+    final date = DateTime(2026, 1, 2);
+    await PurchaseBillService.insertPurchaseBill(bill('b1'));
+    expect((await product()).stock, 15);
+    final invoice = sale('i1', await product(), 3, date);
+    await InvoiceService.insertInvoice(invoice);
+    await PaymentService.addPayment(
+      invoice: invoice,
+      amountPaid: 100,
+      datePaid: date,
+      paymentMethod: 'Cash',
+    );
+
+    await DatabaseHelper().close();
+    expect((await product()).stock, 12);
+    expect(await SupplierService.getOutstandingBalance('s1'), 250);
+    final saved = (await InvoiceService.getInvoiceById(invoice.id))!;
+    expect(saved.items.single.quantity, 3);
+    expect(saved.total, 300);
+    expect(saved.amountPaid, 100);
+    expect(saved.outstandingBalance, 200);
+    expect((await ReportService.getCollections(date, date)).received, 100);
+    final inventory = await ReportService.getInventoryValuationSummary();
+    expect(inventory.totalUnits, 12);
+    expect(inventory.stockValue, 600);
+  });
+
+  test('overlapping sales and purchases each change stock once', () async {
+    final initial = await product();
+    final date = DateTime(2026, 1, 2);
+    await Future.wait([
+      InvoiceService.insertInvoice(sale('i1', initial, 2, date)),
+      PurchaseBillService.insertPurchaseBill(bill('b1')),
+      InvoiceService.insertInvoice(sale('i2', initial, 1, date)),
+    ]);
+    expect((await product()).stock, 12);
+  });
+
+  test('a stock write failure rolls back the sale and the purchase', () async {
+    final db = await DatabaseHelper().database;
+    await db.execute('''
+      CREATE TRIGGER reject_stock_update BEFORE UPDATE OF stock ON products
+      BEGIN SELECT RAISE(ABORT, 'stock write failed'); END
+    ''');
+    final invoice = sale('i1', await product(), 2, DateTime(2026, 1, 2));
+    await expectLater(
+      InvoiceService.insertInvoice(invoice),
+      throwsA(isA<DatabaseException>()),
+    );
+    await expectLater(
+      PurchaseBillService.insertPurchaseBill(bill('b1')),
+      throwsA(isA<DatabaseException>()),
+    );
+    expect(await InvoiceService.getInvoiceById('i1'), isNull);
+    expect(await PurchaseBillService.getPurchaseBillById('b1'), isNull);
+    expect((await product()).stock, 10);
+    expect(await ledgerRows(), 0);
+  });
 
   test('draft insert changes no stock, ledger, price or outstanding', () async {
     await PurchaseBillService.insertPurchaseBill(bill('b1', draft: true));

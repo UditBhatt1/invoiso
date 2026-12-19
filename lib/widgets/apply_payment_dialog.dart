@@ -1,3 +1,4 @@
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/common.dart';
@@ -10,7 +11,15 @@ import 'package:invoiso/services/payment_receipt_service.dart';
 import 'package:invoiso/utils/app_date.dart';
 import 'package:invoiso/utils/formatters.dart';
 
-const paymentMethods = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Check', 'Online', 'Other'];
+const paymentMethods = [
+  'Cash',
+  'UPI',
+  'Card',
+  'Bank Transfer',
+  'Check',
+  'Online',
+  'Other'
+];
 
 String paymentMethodLabel(AppLocalizations l10n, String method) {
   switch (method) {
@@ -112,7 +121,7 @@ class _ApplyPaymentDialogState extends ConsumerState<ApplyPaymentDialog> {
   }
 
   Future<void> _savePayment() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSaving || !_formKey.currentState!.validate()) return;
     final l10n = AppLocalizations.of(context)!;
     setState(() => _isSaving = true);
     try {
@@ -197,6 +206,7 @@ class _ApplyPaymentDialogState extends ConsumerState<ApplyPaymentDialog> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
+          scrollable: true,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           title: Text(l10n.paymentWriteOffTitle),
@@ -312,399 +322,365 @@ class _ApplyPaymentDialogState extends ConsumerState<ApplyPaymentDialog> {
     final l10n = AppLocalizations.of(context)!;
     final sym = widget.invoice.currencySymbol;
 
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 700, maxHeight: 720),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    final compact = MediaQuery.sizeOf(context).width < 680;
+    return PaymentDialogLayout(
+      compact: compact,
+      maxWidth: 700,
+      header: Container(
+        padding: const EdgeInsets.fromLTRB(20, 18, 12, 18),
+        decoration: BoxDecoration(
+          color: theme.appBarTheme.backgroundColor ?? theme.primaryColor,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(16),
+            topRight: Radius.circular(16),
+          ),
+        ),
+        child: Row(
           children: [
-            // Header
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 18, 12, 18),
-              decoration: BoxDecoration(
-                color: theme.appBarTheme.backgroundColor ?? theme.primaryColor,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                ),
-              ),
-              child: Row(
+            const Icon(Icons.payments_outlined, color: Colors.white, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.payments_outlined,
-                      color: Colors.white, size: 22),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                            _readOnly
-                                ? l10n.paymentDialogHistoryTitle
-                                : l10n.actionRecordPayment,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold)),
-                        Text(
-                          l10n.paymentDialogInvoiceRefLabel(
-                              widget.invoice.invoiceNumber ?? widget.invoice.id,
-                              widget.invoice.customer.name),
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 13),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    onPressed: () => Navigator.pop(context),
+                  Text(
+                      _readOnly
+                          ? l10n.paymentDialogHistoryTitle
+                          : l10n.actionRecordPayment,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold)),
+                  Text(
+                    l10n.paymentDialogInvoiceRefLabel(
+                        widget.invoice.invoiceNumber ?? widget.invoice.id,
+                        widget.invoice.customer.name),
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
                   ),
                 ],
               ),
             ),
+            IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ],
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Summary cards
+            ResponsiveFormFields(
+              stack: compact,
+              fields: [
+                PaymentSummaryCard(
+                  label: l10n.paymentDialogInvoiceTotalLabel,
+                  value: '$sym ${AmountFormat.money(widget.invoice.total)}',
+                  color: Colors.blue,
+                ),
+                PaymentSummaryCard(
+                  label: l10n.paymentDialogAmountPaidLabel,
+                  value: '$sym ${AmountFormat.money(_totalPaid)}',
+                  color: Colors.green,
+                ),
+                if (_writtenOff > InvoiceCalculator.moneyEpsilon) ...[
+                  PaymentSummaryCard(
+                    label: l10n.paymentWrittenOffLabel,
+                    value: '$sym ${AmountFormat.money(_writtenOff)}',
+                    color: _writeOffColor,
+                  ),
+                ],
+                PaymentSummaryCard(
+                  label: l10n.dashboardOutstandingLabel,
+                  value: '$sym ${AmountFormat.money(_outstanding)}',
+                  color: _outstanding <= InvoiceCalculator.moneyEpsilon
+                      ? Colors.green
+                      : Colors.orange,
+                ),
+              ],
+            ),
 
-            // Scrollable body
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Summary cards
-                    Row(
-                      children: [
-                        PaymentSummaryCard(
-                          label: l10n.paymentDialogInvoiceTotalLabel,
-                          value:
-                              '$sym ${AmountFormat.money(widget.invoice.total)}',
-                          color: Colors.blue,
-                        ),
-                        const SizedBox(width: 12),
-                        PaymentSummaryCard(
-                          label: l10n.paymentDialogAmountPaidLabel,
-                          value: '$sym ${AmountFormat.money(_totalPaid)}',
-                          color: Colors.green,
-                        ),
-                        const SizedBox(width: 12),
-                        if (_writtenOff > InvoiceCalculator.moneyEpsilon) ...[
-                          const SizedBox(width: 12),
-                          PaymentSummaryCard(
-                            label: l10n.paymentWrittenOffLabel,
-                            value: '$sym ${AmountFormat.money(_writtenOff)}',
-                            color: _writeOffColor,
-                          ),
-                        ],
-                        const SizedBox(width: 12),
-                        PaymentSummaryCard(
-                          label: l10n.dashboardOutstandingLabel,
-                          value: '$sym ${AmountFormat.money(_outstanding)}',
-                          color: _outstanding <= InvoiceCalculator.moneyEpsilon
-                              ? Colors.green
-                              : Colors.orange,
-                        ),
-                      ],
-                    ),
+            const SizedBox(height: 20),
 
-                    const SizedBox(height: 20),
+            Text(l10n.paymentDialogHistoryTitle,
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 8),
 
-                    Text(l10n.paymentDialogHistoryTitle,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
-                    const SizedBox(height: 8),
+            if (_isLoadingPayments)
+              const Center(
+                  child: Padding(
+                padding: EdgeInsets.all(16),
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ))
+            else if (_payments.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                child: Center(
+                  child: Text(l10n.paymentDialogNoPaymentsMessage,
+                      style: TextStyle(
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant)),
+                ),
+              )
+            else
+              _buildPaymentHistoryTable(sym, l10n, compact: compact),
 
-                    if (_isLoadingPayments)
-                      const Center(
-                          child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ))
-                    else if (_payments.isEmpty)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                              color:
-                                  Theme.of(context).colorScheme.outlineVariant),
-                        ),
-                        child: Center(
-                          child: Text(l10n.paymentDialogNoPaymentsMessage,
+            // Paid-in-full (or written-off) banner
+            if (!_readOnly &&
+                !_isLoadingPayments &&
+                _outstanding <= InvoiceCalculator.moneyEpsilon) ...[
+              const SizedBox(height: 16),
+              Builder(builder: (_) {
+                final writtenOff = _writtenOff > InvoiceCalculator.moneyEpsilon;
+                final color = writtenOff ? _writeOffColor : Colors.green;
+                return Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: color.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(writtenOff ? Icons.money_off : Icons.check_circle,
+                          color: color, size: 20),
+                      const SizedBox(width: 8),
+                      Flexible(
+                          child: Text(
+                              !writtenOff
+                                  ? l10n.paymentDialogFullyPaidBannerLabel
+                                  : _totalPaid > InvoiceCalculator.moneyEpsilon
+                                      ? l10n.paymentPartlyWrittenOffLabel
+                                      : l10n.paymentWrittenOffLabel,
                               style: TextStyle(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant)),
-                        ),
-                      )
-                    else
-                      _buildPaymentHistoryTable(sym, l10n),
-
-                    // Paid-in-full (or written-off) banner
-                    if (!_readOnly &&
-                        !_isLoadingPayments &&
-                        _outstanding <= InvoiceCalculator.moneyEpsilon) ...[
-                      const SizedBox(height: 16),
-                      Builder(builder: (_) {
-                        final writtenOff =
-                            _writtenOff > InvoiceCalculator.moneyEpsilon;
-                        final color =
-                            writtenOff ? _writeOffColor : Colors.green;
-                        return Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              vertical: 12, horizontal: 16),
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                                color: color.withValues(alpha: 0.4)),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                  writtenOff
-                                      ? Icons.money_off
-                                      : Icons.check_circle,
-                                  color: color,
-                                  size: 20),
-                              const SizedBox(width: 8),
-                              Text(
-                                  !writtenOff
-                                      ? l10n.paymentDialogFullyPaidBannerLabel
-                                      : _totalPaid >
-                                              InvoiceCalculator.moneyEpsilon
-                                          ? l10n.paymentPartlyWrittenOffLabel
-                                          : l10n.paymentWrittenOffLabel,
-                                  style: TextStyle(
-                                      color: color,
-                                      fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                        );
-                      }),
+                                  color: color, fontWeight: FontWeight.w600))),
                     ],
+                  ),
+                );
+              }),
+            ],
 
-                    // New payment form (only if outstanding > 0)
-                    if (!_readOnly &&
-                        !_isLoadingPayments &&
-                        _outstanding > InvoiceCalculator.moneyEpsilon) ...[
-                      const SizedBox(height: 20),
-                      const Divider(),
-                      const SizedBox(height: 12),
-                      Text(l10n.paymentDialogNewPaymentTitle,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: Theme.of(context).colorScheme.onSurface)),
-                      const SizedBox(height: 12),
-                      Form(
-                        key: _formKey,
-                        child: Column(
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: TextFormField(
-                                    controller: _amountController,
-                                    decoration: InputDecoration(
-                                      labelText: l10n
-                                          .paymentDialogAmountFieldLabel(sym),
-                                      border: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(8)),
-                                      helperText:
-                                          l10n.paymentDialogMaxHelperText(sym,
-                                              AmountFormat.money(_outstanding)),
-                                    ),
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                            decimal: true),
-                                    onChanged: (_) => setState(() {}),
-                                    validator: (v) {
-                                      final n =
-                                          double.tryParse(v?.trim() ?? '');
-                                      if (n == null || n <= 0) {
-                                        return l10n
-                                            .paymentDialogInvalidAmountError;
-                                      }
-                                      if (n >
-                                          _outstanding +
-                                              InvoiceCalculator.moneyEpsilon) {
-                                        return l10n
-                                            .paymentDialogExceedsOutstandingError;
-                                      }
-                                      return null;
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: InkWell(
-                                    onTap: _pickDate,
-                                    child: InputDecorator(
-                                      decoration: InputDecoration(
-                                        labelText: l10n.invoiceMgmtColDate,
-                                        border: OutlineInputBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(8)),
-                                        suffixIcon: const Icon(
-                                            Icons.calendar_today,
-                                            size: 18),
-                                      ),
-                                      child: Text(
-                                        '${_selectedDate.year}-'
-                                        '${_selectedDate.month.toString().padLeft(2, '0')}-'
-                                        '${_selectedDate.day.toString().padLeft(2, '0')}',
-                                        style: const TextStyle(fontSize: 16),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: DropdownButtonFormField<String>(
-                                    value: _selectedMethod,
-                                    decoration: InputDecoration(
-                                      labelText:
-                                          l10n.paymentDialogMethodFieldLabel,
-                                      border: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(8)),
-                                    ),
-                                    hint: Text(
-                                        l10n.paymentDialogSelectMethodHint),
-                                    items: _methods
-                                        .map((m) => DropdownMenuItem(
-                                            value: m,
-                                            child: Text(
-                                                paymentMethodLabel(l10n, m))))
-                                        .toList(),
-                                    onChanged: (v) =>
-                                        setState(() => _selectedMethod = v),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: InputDecorator(
-                                    decoration: InputDecoration(
-                                      labelText:
-                                          l10n.paymentDialogTaxCoveredLabel,
-                                      border: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(8)),
-                                      fillColor: Theme.of(context)
-                                          .colorScheme
-                                          .surfaceContainerHighest,
-                                      filled: true,
-                                      helperText: l10n
-                                          .paymentDialogAutoCalculatedHelper,
-                                    ),
-                                    child: Text(
-                                      '$sym ${AmountFormat.money(_taxOnEnteredAmount)}',
-                                      style: TextStyle(
-                                          fontSize: 16,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            TextFormField(
-                              controller: _notesController,
-                              decoration: InputDecoration(
-                                labelText: l10n.paymentDialogNotesFieldLabel,
-                                border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8)),
-                                hintText: l10n.paymentDialogNotesHint,
-                              ),
-                              maxLines: 2,
-                            ),
-                          ],
+            // New payment form (only if outstanding > 0)
+            if (!_readOnly &&
+                !_isLoadingPayments &&
+                _outstanding > InvoiceCalculator.moneyEpsilon) ...[
+              const SizedBox(height: 20),
+              const Divider(),
+              const SizedBox(height: 12),
+              Text(l10n.paymentDialogNewPaymentTitle,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurface)),
+              const SizedBox(height: 12),
+              Form(
+                key: _formKey,
+                child: Column(
+                  children: [
+                    ResponsiveFormFields(
+                      stack: compact,
+                      fields: [
+                        TextFormField(
+                          controller: _amountController,
+                          decoration: InputDecoration(
+                            labelText: l10n.paymentDialogAmountFieldLabel(sym),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                            helperText: l10n.paymentDialogMaxHelperText(
+                                sym, AmountFormat.money(_outstanding)),
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          onChanged: (_) => setState(() {}),
+                          validator: (v) {
+                            final n = double.tryParse(v?.trim() ?? '');
+                            if (n == null || n <= 0) {
+                              return l10n.paymentDialogInvalidAmountError;
+                            }
+                            if (n >
+                                _outstanding + InvoiceCalculator.moneyEpsilon) {
+                              return l10n.paymentDialogExceedsOutstandingError;
+                            }
+                            return null;
+                          },
                         ),
+                        InkWell(
+                          onTap: _pickDate,
+                          child: InputDecorator(
+                            decoration: InputDecoration(
+                              labelText: l10n.invoiceMgmtColDate,
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                              suffixIcon:
+                                  const Icon(Icons.calendar_today, size: 18),
+                            ),
+                            child: Text(
+                              '${_selectedDate.year}-'
+                              '${_selectedDate.month.toString().padLeft(2, '0')}-'
+                              '${_selectedDate.day.toString().padLeft(2, '0')}',
+                              style: const TextStyle(fontSize: 16),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ResponsiveFormFields(
+                      stack: compact,
+                      fields: [
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          value: _selectedMethod,
+                          decoration: InputDecoration(
+                            labelText: l10n.paymentDialogMethodFieldLabel,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                          ),
+                          hint: Text(l10n.paymentDialogSelectMethodHint),
+                          items: _methods
+                              .map((m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(paymentMethodLabel(l10n, m))))
+                              .toList(),
+                          onChanged: (v) => setState(() => _selectedMethod = v),
+                        ),
+                        InputDecorator(
+                          decoration: InputDecoration(
+                            labelText: l10n.paymentDialogTaxCoveredLabel,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                            fillColor: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            filled: true,
+                            helperText: l10n.paymentDialogAutoCalculatedHelper,
+                          ),
+                          child: Text(
+                            '$sym ${AmountFormat.money(_taxOnEnteredAmount)}',
+                            style: TextStyle(
+                                fontSize: 16,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _notesController,
+                      decoration: InputDecoration(
+                        labelText: l10n.paymentDialogNotesFieldLabel,
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        hintText: l10n.paymentDialogNotesHint,
                       ),
-                    ],
+                      maxLines: 2,
+                    ),
                   ],
                 ),
               ),
+            ],
+          ],
+        ),
+      ),
+      footer: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.actionClose),
             ),
-
-            // Footer
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(l10n.actionClose),
-                  ),
-                  if (!_readOnly &&
-                      !_isLoadingPayments &&
-                      _outstanding > InvoiceCalculator.moneyEpsilon) ...[
-                    const SizedBox(width: 12),
-                    OutlinedButton.icon(
-                      onPressed: _isSaving ? null : _writeOff,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _writeOffColor,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: const Icon(Icons.money_off, size: 18),
-                      label: Text(l10n.paymentWriteOffAction),
-                    ),
-                    const SizedBox(width: 12),
-                    ElevatedButton.icon(
-                      onPressed: _isSaving ? null : _savePayment,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: theme.primaryColor,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 24, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: _isSaving
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                  color: Colors.white, strokeWidth: 2))
-                          : const Icon(Icons.check, size: 18),
-                      label: Text(_isSaving
-                          ? l10n.createInvoiceSavingEllipsisLabel
-                          : l10n.actionRecordPayment),
-                    ),
-                  ],
-                ],
+            if (!_readOnly &&
+                !_isLoadingPayments &&
+                _outstanding > InvoiceCalculator.moneyEpsilon) ...[
+              OutlinedButton.icon(
+                onPressed: _isSaving ? null : _writeOff,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _writeOffColor,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: const Icon(Icons.money_off, size: 18),
+                label: Text(l10n.paymentWriteOffAction),
               ),
-            ),
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _savePayment,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.primaryColor,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2))
+                    : const Icon(Icons.check, size: 18),
+                label: Text(_isSaving
+                    ? l10n.createInvoiceSavingEllipsisLabel
+                    : l10n.actionRecordPayment),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildPaymentHistoryTable(String sym, AppLocalizations l10n) {
+  Widget _buildPaymentHistoryTable(String sym, AppLocalizations l10n,
+      {required bool compact}) {
+    if (compact) {
+      return Column(
+        children: [
+          for (final payment in _payments)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(payment.receiptNumber),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(AppDate.format(payment.datePaid)),
+                  Text('$sym ${AmountFormat.money(payment.amountPaid)}'),
+                  if (!payment.isWriteOff)
+                    Text('${l10n.paymentDialogTaxCoveredLabel} '
+                        '$sym ${AmountFormat.money(payment.taxAmountPaid)}'),
+                  if (payment.paymentMethod case final method?)
+                    Text(paymentMethodLabel(l10n, method)),
+                  if ((payment.notes ?? '').isNotEmpty) Text(payment.notes!),
+                ],
+              ),
+              trailing: _paymentActions(payment, l10n),
+            ),
+        ],
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
@@ -832,58 +808,100 @@ class _ApplyPaymentDialogState extends ConsumerState<ApplyPaymentDialog> {
               ],
             ),
           ),
-          SizedBox(
-            width: 72,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // No receipt for a write-off — no money was received.
-                if (!payment.isWriteOff)
-                Tooltip(
-                  message: l10n.paymentDialogDownloadReceiptTooltip,
-                  child: InkWell(
-                    onTap: () => PaymentReceiptService.printOrDownload(
-                        context, widget.invoice, payment),
-                    borderRadius: BorderRadius.circular(4),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Icon(Icons.download_outlined,
-                          size: 17, color: Colors.indigo[400]),
-                    ),
-                  ),
-                ),
-                if (!_readOnly && payment.isWriteOff)
-                  Tooltip(
-                    message: l10n.paymentCancelWriteOffAction,
-                    child: InkWell(
-                      onTap: () => _cancelWriteOff(payment),
-                      borderRadius: BorderRadius.circular(4),
-                      child: const Padding(
-                        padding: EdgeInsets.all(6),
-                        child:
-                            Icon(Icons.undo, size: 17, color: _writeOffColor),
-                      ),
-                    ),
-                  )
-                // Written off: cancel the write-off before touching payments.
-                else if (!_readOnly &&
-                    _writtenOff <= InvoiceCalculator.moneyEpsilon)
-                  Tooltip(
-                    message: l10n.paymentDialogDeletePaymentTooltip,
-                    child: InkWell(
-                      onTap: () => _deletePayment(payment),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: Icon(Icons.delete_outline,
-                            size: 17, color: Colors.red[400]),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          SizedBox(width: 72, child: _paymentActions(payment, l10n)),
         ],
+      ),
+    );
+  }
+
+  Widget _paymentActions(InvoicePayment payment, AppLocalizations l10n) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // No receipt for a write-off — no money was received.
+          if (!payment.isWriteOff)
+            Tooltip(
+              message: l10n.paymentDialogDownloadReceiptTooltip,
+              child: InkWell(
+                onTap: () => PaymentReceiptService.printOrDownload(
+                    context, widget.invoice, payment),
+                borderRadius: BorderRadius.circular(4),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(Icons.download_outlined,
+                      size: 17, color: Colors.indigo[400]),
+                ),
+              ),
+            ),
+          if (!_readOnly && payment.isWriteOff)
+            Tooltip(
+              message: l10n.paymentCancelWriteOffAction,
+              child: InkWell(
+                onTap: () => _cancelWriteOff(payment),
+                borderRadius: BorderRadius.circular(4),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.undo, size: 17, color: _writeOffColor),
+                ),
+              ),
+            )
+          // Written off: cancel the write-off before touching payments.
+          else if (!_readOnly && _writtenOff <= InvoiceCalculator.moneyEpsilon)
+            Tooltip(
+              message: l10n.paymentDialogDeletePaymentTooltip,
+              child: InkWell(
+                onTap: () => _deletePayment(payment),
+                borderRadius: BorderRadius.circular(4),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(Icons.delete_outline,
+                      size: 17, color: Colors.red[400]),
+                ),
+              ),
+            ),
+        ],
+      );
+}
+
+/// Lets the header, fields, and actions share the scroll area on phones.
+class PaymentDialogLayout extends StatelessWidget {
+  const PaymentDialogLayout({
+    super.key,
+    required this.compact,
+    required this.maxWidth,
+    required this.header,
+    required this.body,
+    required this.footer,
+  });
+
+  final bool compact;
+  final double maxWidth;
+  final Widget header;
+  final Widget body;
+  final Widget footer;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding:
+          EdgeInsets.symmetric(horizontal: compact ? 12 : 40, vertical: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: 720),
+        child: compact
+            ? SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [header, body, footer],
+                ),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  header,
+                  Flexible(child: SingleChildScrollView(child: body)),
+                  footer,
+                ],
+              ),
       ),
     );
   }
@@ -902,28 +920,26 @@ class PaymentSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withValues(alpha: 0.3)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label,
-                style: TextStyle(
-                    fontSize: 11,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500)),
-            const SizedBox(height: 4),
-            Text(value,
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.bold, color: color)),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500)),
+          const SizedBox(height: 4),
+          Text(value,
+              style: TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.bold, color: color)),
+        ],
       ),
     );
   }

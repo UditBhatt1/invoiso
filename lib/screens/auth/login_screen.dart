@@ -639,14 +639,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         keyboardType: cfg.isCloud
                             ? TextInputType.emailAddress
                             : TextInputType.text,
-                        textInputAction: TextInputAction.next,
                       ),
                       const SizedBox(height: 20),
                       _fieldLabel('Password'),
                       TextField(
                         controller: _passwordController,
                         obscureText: _obscurePassword,
-                        onSubmitted: (_) => _login(cfg),
                         decoration: _inputDecoration(
                           icon: Icons.lock_outline,
                           hint: 'Enter your password',
@@ -782,14 +780,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 ),
                         ),
                       ),
-                      if (wide) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          'Press Enter to sign in',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: muted),
-                        ),
-                      ],
                       if (!wide && !cfg.isCloud) ...[
                         const SizedBox(height: 16),
                         TextButton.icon(

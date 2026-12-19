@@ -243,10 +243,21 @@ void main() {
 
     // Typed search text prefills the name.
     expect(find.text('Notebook'), findsOneWidget);
+    await tester.enterText(field('Name'), 'Notebook');
+    final nameInput = tester.widget<EditableText>(find.descendant(
+      of: field('Name'), matching: find.byType(EditableText),
+    ));
+    expect(tester.testTextInput.setClientArgs?['inputAction'], 'TextInputAction.done');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(nameInput.focusNode.hasFocus, isFalse);
+    expect(find.text('Please enter Sale Price'), findsNothing);
+    expect(result, isNull);
     await tester.enterText(field('Sale Price'), '30');
     await tester.enterText(field('Purchase Price'), '20');
     await tester.tap(find.text('Save Product'));
     await settle(tester);
+    await tester.pumpAndSettle();
 
     expect(result, isNotNull);
     expect(result!.name, 'Notebook');

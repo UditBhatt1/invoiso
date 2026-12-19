@@ -147,7 +147,6 @@ class _CustomFieldDefsEditorState extends State<CustomFieldDefsEditor> {
                 enabled: !_full,
                 decoration:
                     widget.decoration('New field label', widget.newFieldHint),
-                onSubmitted: (_) => _add(),
               ),
             ),
             const SizedBox(width: 8),

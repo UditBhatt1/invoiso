@@ -55,13 +55,12 @@ class _RecordRefundDialogState extends ConsumerState<RecordRefundDialog> {
 
   Future<void> _load() async {
     final cn = widget.creditNote;
-    final remaining = await ref
-        .read(returnRepositoryProvider)
-        .getRemainingCustomerCredit(
-          customerId: cn.customer.id,
-          customerName: cn.customer.name,
-          currencyCode: cn.currencyCode,
-        );
+    final remaining =
+        await ref.read(returnRepositoryProvider).getRemainingCustomerCredit(
+              customerId: cn.customer.id,
+              customerName: cn.customer.name,
+              currencyCode: cn.currencyCode,
+            );
     if (!mounted) return;
     setState(() {
       _remaining = remaining;
@@ -71,6 +70,7 @@ class _RecordRefundDialogState extends ConsumerState<RecordRefundDialog> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final l10n = AppLocalizations.of(context)!;
     final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
     if (amount <= InvoiceCalculator.moneyEpsilon ||
@@ -101,8 +101,8 @@ class _RecordRefundDialogState extends ConsumerState<RecordRefundDialog> {
       final hostContext = Navigator.of(context).context;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(l10n
-            .refundRecordedMessage('$_sym${AmountFormat.money(amount)}')),
+        content: Text(
+            l10n.refundRecordedMessage('$_sym${AmountFormat.money(amount)}')),
         action: SnackBarAction(
           label: l10n.returnPrintVoucher,
           onPressed: () => RefundReceiptService.preview(
@@ -122,6 +122,7 @@ class _RecordRefundDialogState extends ConsumerState<RecordRefundDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.refundDialogTitle(
           widget.creditNote.invoiceNumber ?? widget.creditNote.id)),
       content: SizedBox(
@@ -150,6 +151,7 @@ class _RecordRefundDialogState extends ConsumerState<RecordRefundDialog> {
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     value: _method,
                     decoration: InputDecoration(
                         isDense: true, labelText: l10n.refundMethodLabel),

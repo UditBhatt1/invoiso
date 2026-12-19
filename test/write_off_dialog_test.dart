@@ -35,7 +35,7 @@ void main() {
     }
   }
 
-  testWidgets('write off with reason, then cancel write-off', (tester) async {
+  testWidgets('phone: payment history, write-off and undo fit', (tester) async {
     final product = Product(
         id: 'p1', name: 'Widget', description: '', price: 1, stock: 0,
         hsncode: '', tax_rate: 0, unlimitedStock: true);
@@ -68,7 +68,7 @@ void main() {
       DatabaseHelper.setTestDatabase(null);
       await tester.runAsync(db.close);
     });
-    tester.view.physicalSize = const Size(1400, 1200);
+    tester.view.physicalSize = const Size(320, 560);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -83,16 +83,35 @@ void main() {
     ));
     await settle(tester);
     expect(find.text('Written off'), findsNothing);
+    final download = find.byTooltip('Download receipt');
+    await tester.ensureVisible(download);
+    await tester.pumpAndSettle();
+    expect(download.hitTestable(), findsOneWidget);
+    final record = find.text('Record Payment').last;
+    await tester.ensureVisible(record);
+    await tester.pumpAndSettle();
+    expect(record.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     // Write off → confirm sheet with the balance, reason entered.
-    await tester.tap(find.text('Write off'));
+    final writeOff = find.text('Write off');
+    await tester.ensureVisible(writeOff);
+    await tester.pumpAndSettle();
+    await tester.tap(writeOff);
     await settle(tester);
     expect(find.textContaining('100.00 will be closed as bad debt'),
         findsOneWidget);
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Reason (optional)'), 'Shop closed');
+    final reason = find.widgetWithText(TextField, 'Reason (optional)');
+    await tester.enterText(reason, 'Shop closed');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 235);
+    await tester.pumpAndSettle();
+    expect(find.text('Write off').last.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Write off').last);
     await settle(tester);
+    await tester.pumpAndSettle();
 
     // Card + history method label; banner says part was received.
     expect(find.text('Written off'), findsNWidgets(2));
@@ -108,7 +127,10 @@ void main() {
     expect(back.payments.singleWhere((p) => p.isWriteOff).notes, 'Shop closed');
 
     // Cancel write-off → balance outstanding again.
-    await tester.tap(find.byTooltip('Cancel write-off'));
+    final cancel = find.byTooltip('Cancel write-off');
+    await tester.ensureVisible(cancel);
+    await tester.pumpAndSettle();
+    await tester.tap(cancel);
     await settle(tester);
     await tester.tap(find.text('Cancel write-off').last);
     await settle(tester);
@@ -119,5 +141,6 @@ void main() {
     back = await tester.runAsync(() => InvoiceService.getInvoiceById('i1'));
     expect(back!.isWrittenOff, isFalse);
     expect(back.outstandingBalance, 100);
+    expect(tester.takeException(), isNull);
   });
 }

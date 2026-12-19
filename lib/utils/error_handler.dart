@@ -26,7 +26,8 @@ class AppError {
                 tooltip: 'Copy error',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(),
-                onPressed: () => Clipboard.setData(ClipboardData(text: message)),
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: message)),
               ),
           ],
         ),
@@ -51,13 +52,16 @@ class AppError {
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
+            const Icon(Icons.check_circle_outline,
+                color: Colors.white, size: 20),
             const SizedBox(width: 8),
             Expanded(child: Text(message)),
           ],
         ),
         backgroundColor: Colors.green[700],
-        behavior: SnackBarBehavior.floating,
+        behavior: MediaQuery.sizeOf(context).width < 600
+            ? SnackBarBehavior.fixed
+            : SnackBarBehavior.floating,
         showCloseIcon: true,
         closeIconColor: Colors.white,
       ),
@@ -74,6 +78,7 @@ class AppError {
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [

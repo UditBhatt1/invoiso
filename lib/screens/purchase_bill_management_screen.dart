@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/common.dart';
@@ -40,26 +41,50 @@ class _PurchaseBillManagementScreenState
     extends ConsumerState<PurchaseBillManagementScreen> {
   bool _showingForm = false;
   PurchaseBill? _billToEdit;
+  LocalHistoryEntry? _formHistory;
 
-  void _openNewBillForm() {
-    setState(() {
-      _billToEdit = null;
-      _showingForm = true;
-    });
-  }
+  void _openNewBillForm() => _openBillForm(null);
 
-  void _openEditBillForm(PurchaseBill bill) {
+  void _openBillForm(PurchaseBill? bill) {
+    if (_showingForm) return;
+    final route = ModalRoute.of(context);
+    if (route != null) {
+      final entry = LocalHistoryEntry(
+        impliesAppBarDismissal: false,
+        onRemove: () {
+          if (_formHistory == null) return;
+          _formHistory = null;
+          _closeForm();
+        },
+      );
+      _formHistory = entry;
+      route.addLocalHistoryEntry(entry);
+    }
     setState(() {
       _billToEdit = bill;
       _showingForm = true;
     });
   }
 
+  void _removeFormHistory() {
+    final entry = _formHistory;
+    _formHistory = null;
+    entry?.remove();
+  }
+
   void _closeForm() {
+    _removeFormHistory();
+    if (!mounted) return;
     setState(() {
       _showingForm = false;
       _billToEdit = null;
     });
+  }
+
+  @override
+  void dispose() {
+    _removeFormHistory();
+    super.dispose();
   }
 
   @override
@@ -75,7 +100,7 @@ class _PurchaseBillManagementScreenState
     return _PurchaseBillListView(
       user: widget.user,
       onNew: _openNewBillForm,
-      onEdit: _openEditBillForm,
+      onEdit: _openBillForm,
     );
   }
 }
@@ -433,6 +458,7 @@ class _PurchaseBillListViewState extends ConsumerState<_PurchaseBillListView> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
+          scrollable: true,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Text(l10n.purchaseBillMgmtSortByTitle),
           content: SizedBox(
@@ -781,14 +807,37 @@ class _PurchaseBillListViewState extends ConsumerState<_PurchaseBillListView> {
     );
   }
 
+  Widget _mobileBillRow(PurchaseBill bill) {
+    final l10n = AppLocalizations.of(context)!;
+    final paid = _paidTotals[bill.id] ?? 0.0;
+    final status =
+        PurchaseBillCalculator.paymentStatus(total: bill.total, paid: paid);
+    final outstanding =
+        PurchaseBillCalculator.outstanding(total: bill.total, paid: paid);
+    return MobileCatalogRow(
+      title: bill.billNumber ?? '#${bill.id}',
+      details: [
+        if (bill.supplierName.isNotEmpty) bill.supplierName,
+        AppDate.format(bill.billDate),
+        '$_currencySymbol ${AmountFormat.money(bill.total)}',
+        if (!bill.isDraft && outstanding > 0)
+          '${l10n.invoiceMgmtColOutstanding} $_currencySymbol ${AmountFormat.money(outstanding)}',
+      ],
+      badges: [_buildStatusChip(status, isDraft: bill.isDraft)],
+      onView: () => _viewBill(bill),
+      onEdit: () => _editBill(bill),
+      moreActions: _rowActionsV2(bill, status, false),
+    );
+  }
+
   Widget _paginationV2(bool isWide) {
     final l10n = AppLocalizations.of(context)!;
     final totalPages = _totalPages == 0 ? 1 : _totalPages;
-    final left = Row(
-      mainAxisSize: MainAxisSize.min,
+    final left = Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(l10n.invoiceMgmtRowsPerPageLabel, style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 13)),
-        const SizedBox(width: 8),
         DropdownButton<int>(
           value: _pageSize,
           underline: const SizedBox(),
@@ -802,7 +851,6 @@ class _PurchaseBillListViewState extends ConsumerState<_PurchaseBillListView> {
             _loadPage();
           },
         ),
-        const SizedBox(width: 16),
         Text(l10n.purchaseBillMgmtTotalCountLabel(_totalCount), style: TextStyle(color: Theme.of(context).colorScheme.onSurface)),
       ],
     );
@@ -901,65 +949,81 @@ class _PurchaseBillListViewState extends ConsumerState<_PurchaseBillListView> {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, outerConstraints) {
       final isWide = outerConstraints.maxWidth >= 900;
+      final controls = Container(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        padding: EdgeInsets.all(isWide ? 20 : 12),
+        child: _searchFilterRowV2(isWide),
+      );
+      final records = Padding(
+        padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 12),
+        child: Card(
+          elevation: 2,
+          shadowColor: Colors.black.withValues(alpha: 0.1),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              if (isWide) _tableHeaderRowV2(isWide),
+              for (final (index, bill) in _bills.indexed)
+                if (isWide)
+                  _billRowV2(bill, _currentPage * _pageSize + index + 1,
+                      index.isEven, isWide)
+                else
+                  _mobileBillRow(bill),
+            ],
+          ),
+        ),
+      );
+      final pagination = Container(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+        child: _paginationV2(isWide),
+      );
       return Scaffold(
-        backgroundColor: Theme.of(context).brightness == Brightness.dark ? null : Colors.grey[50],
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? null
+            : Colors.grey[50],
         appBar: AppBar(
           title: Text(AppLocalizations.of(context)!.purchaseBillMgmtTitle),
-          backgroundColor:
-              Theme.of(context).appBarTheme.backgroundColor ?? Theme.of(context).primaryColor,
+          backgroundColor: Theme.of(context).appBarTheme.backgroundColor ??
+              Theme.of(context).primaryColor,
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: false,
           actions: [..._headerBarV2(), const SizedBox(width: 8)],
         ),
-        body: Column(
-          children: [
-            Container(
-              color: Theme.of(context).colorScheme.surfaceContainer,
-              padding: const EdgeInsets.all(20),
-              child: _searchFilterRowV2(isWide),
-            ),
-            const SizedBox(height: 16),
-            _isLoading
-                ? const Expanded(child: Center(child: CircularProgressIndicator()))
-                : Expanded(
-                    child: _bills.isEmpty
-                        ? _buildEmptyState()
-                        // No max-width cap here (unlike InvoiceManagementScreenV2's
-                        // dense many-column table) — with only ~7 columns, capping
-                        // this at maxWidthNarrow left huge empty margins on a wide
-                        // desktop window, making the whole screen look shrunk.
-                        : Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: SingleChildScrollView(
-                              child: Card(
-                                elevation: 2,
-                                shadowColor: Colors.black.withValues(alpha: 0.1),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-                                clipBehavior: Clip.antiAlias,
-                                child: Column(
-                                  children: [
-                                    _tableHeaderRowV2(isWide),
-                                    ..._bills.asMap().entries.map((entry) {
-                                      final index = entry.key;
-                                      final globalIndex = (_currentPage * _pageSize) + index + 1;
-                                      return _billRowV2(entry.value, globalIndex, index.isEven, isWide);
-                                    }),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
+        body: isWide
+            ? Column(
+                children: [
+                  controls,
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: _isLoading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _bills.isEmpty
+                            ? _buildEmptyState()
+                            : SingleChildScrollView(child: records),
                   ),
-            if (_bills.isNotEmpty)
-              Container(
-                color: Theme.of(context).colorScheme.surfaceContainer,
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
-                child: _paginationV2(isWide),
+                  if (_bills.isNotEmpty) pagination,
+                ],
+              )
+            : ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                children: [
+                  controls,
+                  const SizedBox(height: 12),
+                  if (_isLoading)
+                    const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (_bills.isEmpty)
+                    SizedBox(height: 220, child: _buildEmptyState())
+                  else ...[records, pagination],
+                ],
               ),
-          ],
-        ),
       );
     });
   }
@@ -1024,7 +1088,7 @@ class _PurchaseBillTrashDialogState extends ConsumerState<_PurchaseBillTrashDial
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Container(
         width: 650,
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1040,8 +1104,7 @@ class _PurchaseBillTrashDialogState extends ConsumerState<_PurchaseBillTrashDial
                   child: const Icon(Icons.delete_sweep, color: Colors.red),
                 ),
                 const SizedBox(width: 12),
-                Text(l10n.invoiceMgmtTrashLabel, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const Spacer(),
+                Expanded(child: Text(l10n.invoiceMgmtTrashLabel, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
                 IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
               ],
             ),
@@ -1055,8 +1118,7 @@ class _PurchaseBillTrashDialogState extends ConsumerState<_PurchaseBillTrashDial
                 ),
               )
             else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 400),
+              Flexible(
                 child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: _bills.length,
@@ -1067,11 +1129,10 @@ class _PurchaseBillTrashDialogState extends ConsumerState<_PurchaseBillTrashDial
                       leading: Icon(Icons.receipt_long, color: Theme.of(context).colorScheme.onSurfaceVariant),
                       title: Text('#${b.billNumber ?? b.id} — ${b.supplierName.isEmpty ? l10n.purchaseBillMgmtUnknownSupplierLabel : b.supplierName}'),
                       subtitle: Text(AppDate.format(b.billDate)),
-                      trailing: TextButton.icon(
+                      trailing: IconButton(
                         onPressed: () => _restore(b),
-                        icon: const Icon(Icons.restore, size: 16),
-                        label: Text(l10n.actionRestore),
-                        style: TextButton.styleFrom(foregroundColor: Colors.green),
+                        icon: const Icon(Icons.restore, color: Colors.green),
+                        tooltip: l10n.actionRestore,
                       ),
                     );
                   },
@@ -1154,7 +1215,9 @@ class _BillDetailDialogState extends ConsumerState<_BillDetailDialog> {
     final l10n = AppLocalizations.of(context)!;
     final bill = widget.bill;
     final sym = widget.currencySymbol;
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Dialog(
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 12 : 40, vertical: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 700, maxHeight: 720),
@@ -1225,12 +1288,11 @@ class _BillDetailDialogState extends ConsumerState<_BillDetailDialog> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    Row(
-                      children: [
+                    ResponsiveFormFields(
+                      stack: compact,
+                      fields: [
                         PaymentSummaryTile(label: l10n.fieldTotalLabel, value: '$sym ${AmountFormat.money(bill.total)}', color: Colors.blue),
-                        const SizedBox(width: 12),
                         PaymentSummaryTile(label: l10n.paymentDialogAmountPaidLabel, value: '$sym ${AmountFormat.money(_totalPaid)}', color: Colors.green),
-                        const SizedBox(width: 12),
                         PaymentSummaryTile(
                           label: l10n.invoiceMgmtColOutstanding,
                           value: '$sym ${AmountFormat.money(_outstanding)}',
@@ -1264,12 +1326,13 @@ class _BillDetailDialogState extends ConsumerState<_BillDetailDialog> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionClose)),
                   if (!bill.isDraft && !_isLoadingPayments && _outstanding > 0) ...[
-                    const SizedBox(width: 12),
                     ElevatedButton.icon(
                       onPressed: _showRecordPaymentDialog,
                       style: ElevatedButton.styleFrom(
@@ -1294,6 +1357,28 @@ class _BillDetailDialogState extends ConsumerState<_BillDetailDialog> {
   Widget _buildItemsTable(PurchaseBill bill, String sym) {
     final l10n = AppLocalizations.of(context)!;
     const headerStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
+    if (MediaQuery.sizeOf(context).width < 600) {
+      return Column(
+        children: [
+          for (final item in bill.items)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(item.productName),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                      '${l10n.purchaseBillMgmtQtyDetailLabel} ${item.quantity} · '
+                      '${l10n.purchaseBillMgmtColCost} $sym ${AmountFormat.money(item.costPerUnit)}'),
+                  Text(
+                      '${l10n.purchaseBillMgmtColTaxPercent} ${AppFormatters.formatTaxRate(item.taxRate)} · '
+                      '${l10n.fieldTotalLabel} $sym ${AmountFormat.money(item.total)}'),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
@@ -1305,28 +1390,55 @@ class _BillDetailDialogState extends ConsumerState<_BillDetailDialog> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: const BorderRadius.only(topLeft: Radius.circular(8), topRight: Radius.circular(8)),
+              borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(8), topRight: Radius.circular(8)),
             ),
             child: Row(
               children: [
-                Expanded(flex: 3, child: Text(l10n.purchaseBillMgmtColItem, style: headerStyle)),
-                Expanded(child: Text(l10n.purchaseBillMgmtQtyDetailLabel, style: headerStyle)),
-                Expanded(child: Text(l10n.purchaseBillMgmtColCost, style: headerStyle)),
-                Expanded(child: Text(l10n.purchaseBillMgmtColTaxPercent, style: headerStyle)),
+                Expanded(
+                    flex: 3,
+                    child:
+                        Text(l10n.purchaseBillMgmtColItem, style: headerStyle)),
+                Expanded(
+                    child: Text(l10n.purchaseBillMgmtQtyDetailLabel,
+                        style: headerStyle)),
+                Expanded(
+                    child:
+                        Text(l10n.purchaseBillMgmtColCost, style: headerStyle)),
+                Expanded(
+                    child: Text(l10n.purchaseBillMgmtColTaxPercent,
+                        style: headerStyle)),
                 Expanded(child: Text(l10n.fieldTotalLabel, style: headerStyle)),
               ],
             ),
           ),
           ...bill.items.map((item) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant))),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                    border: Border(
+                        top: BorderSide(
+                            color:
+                                Theme.of(context).colorScheme.outlineVariant))),
                 child: Row(
                   children: [
-                    Expanded(flex: 3, child: Text(item.productName, style: const TextStyle(fontSize: 13))),
-                    Expanded(child: Text(item.quantity.toString(), style: const TextStyle(fontSize: 13))),
-                    Expanded(child: Text(AmountFormat.money(item.costPerUnit), style: const TextStyle(fontSize: 13))),
-                    Expanded(child: Text(AppFormatters.formatTaxRate(item.taxRate), style: const TextStyle(fontSize: 13))),
-                    Expanded(child: Text('$sym ${AmountFormat.money(item.total)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+                    Expanded(
+                        flex: 3,
+                        child: Text(item.productName,
+                            style: const TextStyle(fontSize: 13))),
+                    Expanded(
+                        child: Text(item.quantity.toString(),
+                            style: const TextStyle(fontSize: 13))),
+                    Expanded(
+                        child: Text(AmountFormat.money(item.costPerUnit),
+                            style: const TextStyle(fontSize: 13))),
+                    Expanded(
+                        child: Text(AppFormatters.formatTaxRate(item.taxRate),
+                            style: const TextStyle(fontSize: 13))),
+                    Expanded(
+                        child: Text('$sym ${AmountFormat.money(item.total)}',
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w500))),
                   ],
                 ),
               )),
@@ -1371,8 +1483,7 @@ class PaymentSummaryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
+    return Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.08),
@@ -1387,7 +1498,6 @@ class PaymentSummaryTile extends StatelessWidget {
             Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color)),
           ],
         ),
-      ),
     );
   }
 }
@@ -1463,7 +1573,7 @@ class _RecordPaymentDialogState extends ConsumerState<_RecordPaymentDialog> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSaving || !_formKey.currentState!.validate()) return;
     setState(() => _isSaving = true);
     try {
       await ref.read(supplierPaymentRepositoryProvider).addPayment(
@@ -1493,12 +1603,13 @@ class _RecordPaymentDialogState extends ConsumerState<_RecordPaymentDialog> {
     final l10n = AppLocalizations.of(context)!;
     final sym = widget.currencySymbol;
     return AlertDialog(
+      scrollable: true,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Row(
         children: [
           Icon(Icons.payments_outlined, color: Theme.of(context).primaryColor),
           const SizedBox(width: 12),
-          Text(l10n.actionRecordPayment),
+          Expanded(child: Text(l10n.actionRecordPayment)),
         ],
       ),
       content: SizedBox(
@@ -1540,6 +1651,7 @@ class _RecordPaymentDialogState extends ConsumerState<_RecordPaymentDialog> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 value: _selectedMethod,
                 decoration: InputDecoration(
                   labelText: l10n.paymentDialogMethodFieldLabel,
@@ -1737,7 +1849,12 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) {
+        final compact = MediaQuery.sizeOf(ctx).width < 520;
         return AlertDialog(
+          scrollable: true,
+          insetPadding: compact
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12)
+              : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           // Catalog items have no name field below, so name them here
           // (same title as the add dialog).
@@ -1764,27 +1881,23 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
                     ),
                     const SizedBox(height: 12),
                   ],
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: quantityController,
-                          textAlign: TextAlign.center,
-                          decoration: _quantityDecoration(l10n, quantityController),
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), AppFormatters.amountInputCap],
-                          validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0 ? l10n.purchaseBillMgmtInvalidValueMessage : null,
-                        ),
+                  ResponsiveFormFields(
+                    stack: compact,
+                    fields: [
+                      TextFormField(
+                        controller: quantityController,
+                        textAlign: TextAlign.center,
+                        decoration: _quantityDecoration(l10n, quantityController),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), AppFormatters.amountInputCap],
+                        validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0 ? l10n.purchaseBillMgmtInvalidValueMessage : null,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextFormField(
-                          controller: costController,
-                          decoration: InputDecoration(labelText: l10n.purchaseBillMgmtCostPerUnitLabel, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), AppFormatters.amountInputCap],
-                          validator: (v) => double.tryParse(v ?? '') == null ? l10n.purchaseBillMgmtInvalidValueMessage : null,
-                        ),
+                      TextFormField(
+                        controller: costController,
+                        decoration: InputDecoration(labelText: l10n.purchaseBillMgmtCostPerUnitLabel, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), AppFormatters.amountInputCap],
+                        validator: (v) => double.tryParse(v ?? '') == null ? l10n.purchaseBillMgmtInvalidValueMessage : null,
                       ),
                     ],
                   ),
@@ -1833,6 +1946,7 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
 
   // asDraft: saved without touching stock / purchase price; finalized later.
   Future<void> _save({required bool asDraft}) async {
+    if (_isSaving) return;
     final l10n = AppLocalizations.of(context)!;
     if (_useExistingSupplier && _supplierId == null) {
       AppError.show(context, l10n.purchaseBillMgmtSelectSupplierMessage);
@@ -1905,6 +2019,7 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
     final newSupplier = await showDialog<Supplier>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(l10n.supplierMgmtAddSupplierButton),
         content: SizedBox(
@@ -1993,6 +2108,7 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) {
         return AlertDialog(
+          scrollable: true,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
@@ -2099,6 +2215,7 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) {
         return AlertDialog(
+          scrollable: true,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Text(product.name, style: const TextStyle(fontSize: 18)),
           content: SizedBox(
@@ -2332,7 +2449,8 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
             children: [
               Icon(Icons.description_outlined, size: 20, color: Theme.of(context).primaryColor),
               const SizedBox(width: 8),
-              Text(l10n.purchaseBillMgmtBillDetailsTitle, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              Expanded(child: Text(l10n.purchaseBillMgmtBillDetailsTitle,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
             ],
           ),
           const SizedBox(height: 16),
@@ -2617,8 +2735,9 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label,
-              style: TextStyle(fontWeight: isGrand ? FontWeight.bold : FontWeight.normal, fontSize: isGrand ? 16 : 14)),
+          Expanded(child: Text(label,
+              style: TextStyle(fontWeight: isGrand ? FontWeight.bold : FontWeight.normal, fontSize: isGrand ? 16 : 14))),
+          const SizedBox(width: 8),
           Flexible(
             child: Text('$_currencySymbol ${AmountFormat.money(amount)}',
                 textAlign: TextAlign.right,
@@ -2659,11 +2778,13 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(l10n.purchaseBillMgmtItemsSectionLabel.toUpperCase(),
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
-              const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
@@ -2676,7 +2797,6 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
                         fontWeight: FontWeight.w700,
                         color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ),
-              const Spacer(),
               TextButton.icon(
                 onPressed: _addNewProduct,
                 icon: const Icon(Icons.inventory_2_outlined, size: 16),
@@ -2712,11 +2832,11 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
               child: ListView.builder(
                 shrinkWrap: false,
                 itemCount: _items.length,
-                itemBuilder: (context, index) => _buildItemRow(index, _items[index]),
+                itemBuilder: (context, index) => _buildItemRow(index, _items[index], compact: false),
               ),
             )
           else
-            ..._items.asMap().entries.map((entry) => _buildItemRow(entry.key, entry.value)),
+            ..._items.asMap().entries.map((entry) => _buildItemRow(entry.key, entry.value, compact: true)),
           const SizedBox(height: 12),
           if (_productQuery.isNotEmpty) ...[
             // Same floating-panel treatment as CreateInvoiceScreenV2's
@@ -2789,13 +2909,18 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
   // Card-row style (numbered badge + name + wrapped detail chips + total),
   // matching CreateInvoiceScreenV2's item rows exactly — no more
   // fixed-width table columns to keep aligned with a header row.
-  Widget _buildItemRow(int index, PurchaseBillItem item) {
+  Widget _buildItemRow(int index, PurchaseBillItem item,
+      {required bool compact}) {
     final l10n = AppLocalizations.of(context)!;
+    final total = Text('$_currencySymbol${AmountFormat.money(item.total)}',
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold));
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainer,
-        border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
+        border: Border(
+            top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2811,26 +2936,31 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
             ),
             child: Text('${index + 1}',
                 style: TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.bold, color: Theme.of(context).primaryColor)),
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).primaryColor)),
           ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Flexible(
-                      child: Text(item.productName,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis),
-                    ),
+                    Text(item.productName,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.bold)),
                     if (item.productId == null) ...[
-                      const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(l10n.purchaseBillMgmtCustomBadgeLabel,
@@ -2838,7 +2968,9 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.3,
-                                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant)),
                       ),
                     ],
                   ],
@@ -2849,7 +2981,8 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
                     spacing: 16,
                     runSpacing: 4,
                     children: [
-                      _buildItemDetail(l10n.purchaseBillMgmtQtyDetailLabel,
+                      _buildItemDetail(
+                          l10n.purchaseBillMgmtQtyDetailLabel,
                           item.quantity == item.quantity.roundToDouble()
                               ? item.quantity.toInt().toString()
                               : item.quantity.toString()),
@@ -2859,25 +2992,28 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
                         item.costIncludesTax
                             ? _buildItemDetail(
                                 l10n.fieldTaxLabel,
-                                l10n.purchaseBillMgmtTaxInclusiveLabel(item.taxRate
-                                    .toStringAsFixed(item.taxRate == item.taxRate.roundToDouble() ? 0 : 1)),
+                                l10n.purchaseBillMgmtTaxInclusiveLabel(
+                                    item.taxRate.toStringAsFixed(item.taxRate ==
+                                            item.taxRate.roundToDouble()
+                                        ? 0
+                                        : 1)),
                                 color: Colors.teal[700])
                             : _buildItemDetail(l10n.fieldTaxLabel,
                                 '${AppFormatters.formatTaxRate(item.taxRate)}%'),
                         if (item.costIncludesTax)
-                          _buildItemDetail(l10n.purchaseBillMgmtNetCostDetailLabel,
+                          _buildItemDetail(
+                              l10n.purchaseBillMgmtNetCostDetailLabel,
                               '$_currencySymbol${AmountFormat.money(item.netCostPerUnit)}',
                               color: Colors.teal[700]),
                       ],
                     ],
                   ),
                 ),
+                if (compact) ...[const SizedBox(height: 6), total],
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          Text('$_currencySymbol${AmountFormat.money(item.total)}',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          if (!compact) ...[const SizedBox(width: 12), total],
           IconButton(
             icon: const Icon(Icons.edit_outlined, size: 18),
             tooltip: l10n.purchaseBillMgmtEditItemTooltip,
@@ -2897,12 +3033,23 @@ class _PurchaseBillFormScreenState extends ConsumerState<_PurchaseBillFormScreen
   }
 
   Widget _buildItemDetail(String label, String value, {Color? color}) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('$label: ', style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-        Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
-      ],
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(
+          fontSize: 13,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        children: [
+          TextSpan(text: '$label: '),
+          TextSpan(
+            text: value,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: color ?? Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

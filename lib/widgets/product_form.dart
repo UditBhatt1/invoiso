@@ -36,9 +36,6 @@ class ProductForm extends ConsumerStatefulWidget {
   /// bills only list products).
   final bool productOnly;
 
-  /// Enter pressed in the name / sale price field.
-  final VoidCallback? onSubmitted;
-
   /// Config loaded, item type or saving state changed — rebuild the header.
   final VoidCallback? onChanged;
 
@@ -48,7 +45,6 @@ class ProductForm extends ConsumerStatefulWidget {
     this.initialName,
     this.stockHelperText,
     this.productOnly = false,
-    this.onSubmitted,
     this.onChanged,
   });
 
@@ -348,7 +344,7 @@ class ProductFormState extends ConsumerState<ProductForm> {
         children: [
           _sectionLabel(l10n.productMgmtSectionGeneral),
           _buildFormField(_nameController, l10n.fieldNameLabel, Icons.inventory_2,
-              maxLength: 100, onSubmitted: widget.onSubmitted),
+              maxLength: 100),
           if (_columnsConfig.aliasName) ...[
             const SizedBox(height: 16),
             _buildFormField(_aliasNameController,
@@ -381,69 +377,61 @@ class ProductFormState extends ConsumerState<ProductForm> {
           ],
           const SizedBox(height: 20),
           _sectionLabel(l10n.productMgmtSectionPricing),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _buildFormField(_priceController, l10n.productMgmtSalePriceLabel, Icons.attach_money,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    isPrice: true,
-                    prefixText: '$_currencySymbol ',
-                    onSubmitted: widget.onSubmitted),
-              ),
-              if (_columnsConfig.purchasePrice) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildFormField(
-                      _purchasePriceController, l10n.productMgmtPurchasePriceLabel, Icons.shopping_cart_outlined,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      isPrice: true,
-                      required: _newItemType != 'service',
-                      prefixText: '$_currencySymbol '),
-                ),
-              ],
+          _fieldGroup([
+            _buildFormField(_priceController, l10n.productMgmtSalePriceLabel,
+                Icons.attach_money,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                isPrice: true,
+                prefixText: '$_currencySymbol '),
+            if (_columnsConfig.purchasePrice) ...[
+              _buildFormField(
+                  _purchasePriceController,
+                  l10n.productMgmtPurchasePriceLabel,
+                  Icons.shopping_cart_outlined,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  isPrice: true,
+                  required: _newItemType != 'service',
+                  prefixText: '$_currencySymbol '),
             ],
-          ),
+          ]),
           if (_columnsConfig.defaultDiscount) ...[
             const SizedBox(height: 16),
-            _buildFormField(
-                _defaultDiscountController, l10n.productMgmtDefaultDiscountLabel, Icons.discount,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            _buildFormField(_defaultDiscountController,
+                l10n.productMgmtDefaultDiscountLabel, Icons.discount,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
                 isPrice: true,
                 required: false,
                 prefixText: '$_currencySymbol '),
           ],
           if (_columnsConfig.taxRate) ...[
             const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: _buildFormField(_taxRateController, l10n.productMgmtTaxPercentLabel, Icons.percent,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true), isTaxRate: true),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Checkbox(
-                        value: _priceIncludesTax,
-                        onChanged: (v) {
-                          if (!mounted) return;
-                          setState(() => _priceIncludesTax = v ?? false);
-                        },
-                      ),
-                      Flexible(
-                        child: Text(l10n.fieldPriceIncludesTaxLabel,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodyMedium),
-                      ),
-                    ],
+            _fieldGroup([
+              _buildFormField(_taxRateController,
+                  l10n.productMgmtTaxPercentLabel, Icons.percent,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  isTaxRate: true),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    value: _priceIncludesTax,
+                    onChanged: (v) {
+                      if (!mounted) return;
+                      setState(() => _priceIncludesTax = v ?? false);
+                    },
                   ),
-                ),
-              ],
-            ),
+                  Flexible(
+                    child: Text(l10n.fieldPriceIncludesTaxLabel,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium),
+                  ),
+                ],
+              ),
+            ]),
             Padding(
               padding: const EdgeInsets.only(left: 4),
               child: Text(l10n.productMgmtPerItemTaxModeOnlyLabel,
@@ -460,7 +448,8 @@ class ProductFormState extends ConsumerState<ProductForm> {
                             padding: const EdgeInsets.only(top: 16),
                             child: GstCategoryDropdown(
                               value: _gstCategory,
-                              onChanged: (v) => setState(() => _gstCategory = v),
+                              onChanged: (v) =>
+                                  setState(() => _gstCategory = v),
                             ),
                           )
                         : const SizedBox.shrink(),
@@ -471,40 +460,35 @@ class ProductFormState extends ConsumerState<ProductForm> {
             _sectionLabel(l10n.productMgmtSectionInventory),
             // Row 1: Stock | Unlimited stock.
             if (_columnsConfig.stock)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: _buildFormField(_stockController, l10n.labelStock, Icons.inventory,
-                        keyboardType: TextInputType.number,
-                        isStock: true,
-                        required: !_unlimitedStock && !_stockLocked,
-                        enabled: !_unlimitedStock && !_stockLocked,
-                        helperText: widget.stockHelperText),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      dense: true,
-                      value: _unlimitedStock,
-                      onChanged: _stockLocked
-                          ? null
-                          : (v) {
-                              if (!mounted) return;
-                              setState(() => _unlimitedStock = v ?? false);
-                            },
-                      title: Text(l10n.productMgmtUnlimitedStockLabel),
-                      subtitle: Text(l10n.productMgmtTrackInfiniteStockSubtitle),
-                    ),
-                  ),
-                ],
-              ),
+              _fieldGroup([
+                _buildFormField(
+                    _stockController, l10n.labelStock, Icons.inventory,
+                    keyboardType: TextInputType.number,
+                    isStock: true,
+                    required: !_unlimitedStock && !_stockLocked,
+                    enabled: !_unlimitedStock && !_stockLocked,
+                    helperText: widget.stockHelperText),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  dense: true,
+                  value: _unlimitedStock,
+                  onChanged: _stockLocked
+                      ? null
+                      : (v) {
+                          if (!mounted) return;
+                          setState(() => _unlimitedStock = v ?? false);
+                        },
+                  title: Text(l10n.productMgmtUnlimitedStockLabel),
+                  subtitle: Text(l10n.productMgmtTrackInfiniteStockSubtitle),
+                ),
+              ]),
             if (_columnsConfig.stock && !_unlimitedStock) ...[
               const SizedBox(height: 16),
-              _buildFormField(_lowStockLimitController,
-                  l10n.productMgmtLowStockLimitLabel, Icons.notification_important_outlined,
+              _buildFormField(
+                  _lowStockLimitController,
+                  l10n.productMgmtLowStockLimitLabel,
+                  Icons.notification_important_outlined,
                   keyboardType: TextInputType.number,
                   isStock: true,
                   required: false,
@@ -514,37 +498,29 @@ class ProductFormState extends ConsumerState<ProductForm> {
             // Row 2: Unit | GST unit (UQC).
             if (_columnsConfig.unit || _showGstFields) ...[
               if (_columnsConfig.stock) const SizedBox(height: 16),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_columnsConfig.unit)
-                    Expanded(
-                      child: ProductUnitField(
-                        initialUnit: _selectedUnit,
-                        customController: _customUnitController,
-                        onUnitChanged: (v) {
-                          if (!mounted) return;
-                          setState(() => _selectedUnit = v);
-                        },
-                      ),
+              _fieldGroup([
+                if (_columnsConfig.unit)
+                  ProductUnitField(
+                    initialUnit: _selectedUnit,
+                    customController: _customUnitController,
+                    onUnitChanged: (v) {
+                      if (!mounted) return;
+                      setState(() => _selectedUnit = v);
+                    },
+                  ),
+                if (_showGstFields)
+                  // Rebuilds as HSN/SAC is typed (99… = service → NA).
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _hsnCodeController,
+                    builder: (context, hsn, _) => UqcDropdown(
+                      value: _uqc,
+                      unit: _selectedUnit,
+                      hsn: hsn.text,
+                      isService: _newItemType == 'service',
+                      onChanged: (v) => setState(() => _uqc = v),
                     ),
-                  if (_columnsConfig.unit && _showGstFields) const SizedBox(width: 12),
-                  if (_showGstFields)
-                    Expanded(
-                      // Rebuilds as HSN/SAC is typed (99… = service → NA).
-                      child: ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _hsnCodeController,
-                        builder: (context, hsn, _) => UqcDropdown(
-                          value: _uqc,
-                          unit: _selectedUnit,
-                          hsn: hsn.text,
-                          isService: _newItemType == 'service',
-                          onChanged: (v) => setState(() => _uqc = v),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+                  ),
+              ]),
             ],
           ],
           if (_columnsConfig.productMetadata) ...[
@@ -598,6 +574,25 @@ class ProductFormState extends ConsumerState<ProductForm> {
     );
   }
 
+  Widget _fieldGroup(List<Widget> fields) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 420;
+        return Flex(
+          direction: compact ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: compact
+              ? CrossAxisAlignment.stretch
+              : CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            for (final field in fields)
+              if (compact) field else Expanded(child: field),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _sectionLabel(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 10, top: 4),
         child: Text(
@@ -626,7 +621,6 @@ class ProductFormState extends ConsumerState<ProductForm> {
     String? helperText,
     String? errorText,
     bool enabled = true,
-    VoidCallback? onSubmitted,
     Widget? suffixIcon,
   }) {
     final l10n = AppLocalizations.of(context)!;
@@ -636,13 +630,6 @@ class ProductFormState extends ConsumerState<ProductForm> {
       maxLines: maxLines,
       maxLength: maxLength,
       keyboardType: keyboardType,
-      onFieldSubmitted: (value) {
-        if (onSubmitted != null) {
-          onSubmitted();
-        } else {
-          FocusScope.of(context).nextFocus();
-        }
-      },
       inputFormatters: isPrice
           ? [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}$')), AppFormatters.amountInputCap]
           : isTaxRate
@@ -749,7 +736,6 @@ Future<Product?> showNewProductDialog(
                 initialName: initialName,
                 stockHelperText: stockHelperText,
                 productOnly: productOnly,
-                onSubmitted: save,
                 onChanged: () {
                   if (ctx.mounted) setLocal(() {});
                 },

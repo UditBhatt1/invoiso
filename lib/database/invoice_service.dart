@@ -8,7 +8,6 @@ import 'package:invoiso/database/invoice_item_service.dart';
 import 'package:invoiso/database/settings_service.dart';
 import 'package:invoiso/domain/invoice_calculator.dart';
 import 'package:invoiso/domain/invoice_totals_calculator.dart';
-import 'package:invoiso/database/product_service.dart';
 import 'package:invoiso/models/additional_cost.dart';
 import 'package:invoiso/models/custom_field_value.dart';
 import 'package:invoiso/models/invoice.dart';
@@ -129,21 +128,22 @@ class InvoiceService {
           whereArgs: [invoice.convertedFromInvoiceId],
         );
       }
-    });
-
-    // Stock deduction happens outside the transaction to avoid nested DB calls.
-    // Quotations are estimates, not completed sales — stock is only deducted
-    // once a quotation is converted to a real Invoice (a fresh insertInvoice
-    // call with type == 'Invoice' at conversion time). Drafts aren't a
-    // committed sale yet either — stock moves when the draft is finalized.
-    if (invoice.type == 'Quotation' || invoice.isDraft) return;
-    for (var item in invoice.items) {
-      final product = await ProductService.getProductById(item.product.id);
-      if (product != null && !product.unlimitedStock) {
-        final newStock = product.stock - item.quantity.round();
-        await ProductService.updateProductStock(product.id, newStock);
+      // Quotations and drafts do not move stock until finalized as a sale.
+      if (invoice.type != 'Quotation' && !invoice.isDraft) {
+        for (final item in invoice.items) {
+          await _adjustStock(txn, item.product.id, -item.quantity.round());
+        }
       }
-    }
+    });
+  }
+
+  static Future<void> _adjustStock(
+      Transaction txn, String productId, int change) async {
+    await txn.rawUpdate(
+      'UPDATE products SET stock = COALESCE(stock, 0) + ? '
+      'WHERE id = ? AND COALESCE(unlimited_stock, 0) = 0',
+      [change, productId],
+    );
   }
 
   static Future<void> updateInvoice(Invoice invoice) async {
@@ -196,18 +196,18 @@ class InvoiceService {
       }
     }
 
-    // Fetch existing items before transaction (to restore stock)
-    final oldItems = await db.query(
-      'invoice_items',
-      where: 'invoice_id = ?',
-      whereArgs: [invoice.id],
-    );
-    final oldInvoiceRow = await db.query('invoices',
-        columns: ['is_draft'], where: 'id = ?', whereArgs: [invoice.id]);
-    final oldWasDraft =
-        oldInvoiceRow.isNotEmpty && (oldInvoiceRow.first['is_draft'] as int? ?? 0) == 1;
-
     await db.transaction((txn) async {
+      final oldItems = await txn.query(
+        'invoice_items',
+        columns: ['product_id', 'quantity'],
+        where: 'invoice_id = ?',
+        whereArgs: [invoice.id],
+      );
+      final oldInvoiceRow = await txn.query('invoices',
+          columns: ['is_draft'], where: 'id = ?', whereArgs: [invoice.id]);
+      final oldWasDraft =
+          oldInvoiceRow.isNotEmpty && oldInvoiceRow.first['is_draft'] == 1;
+
       // 1. Update the main invoice row
       await txn.update(
         'invoices',
@@ -304,38 +304,19 @@ class InvoiceService {
           'restocked': item.restocked ? 1 : 0,
         });
       }
+      if (invoice.type == 'Quotation') return;
+      if (!oldWasDraft) {
+        for (final item in oldItems) {
+          await _adjustStock(txn, item['product_id'] as String,
+              (item['quantity'] as num).round());
+        }
+      }
+      if (!invoice.isDraft) {
+        for (final item in invoice.items) {
+          await _adjustStock(txn, item.product.id, -item.quantity.round());
+        }
+      }
     });
-
-    // Quotations never touched stock on creation, so editing one doesn't
-    // touch it either — only a real Invoice's edit restores/re-deducts.
-    if (invoice.type == 'Quotation') return;
-
-    // Restore stock for old items (outside transaction) — only if it was
-    // actually deducted, i.e. the saved row wasn't a draft.
-    if (!oldWasDraft) {
-      for (var oldItem in oldItems) {
-        final product = await ProductService.getProductById(
-            oldItem['product_id'] as String);
-        if (product != null && !product.unlimitedStock) {
-          final rawQty = oldItem['quantity'];
-          final oldQty = rawQty is int ? rawQty : (rawQty as double).round();
-          final restoredStock = product.stock + oldQty;
-          await ProductService.updateProductStock(product.id, restoredStock);
-        }
-      }
-    }
-
-    // Deduct stock for new items — unless still a draft (finalizing a draft
-    // is the point stock actually gets committed for the first time).
-    if (!invoice.isDraft) {
-      for (var item in invoice.items) {
-        final product = await ProductService.getProductById(item.product.id);
-        if (product != null && !product.unlimitedStock) {
-          final newStock = product.stock - item.quantity.round();
-          await ProductService.updateProductStock(product.id, newStock);
-        }
-      }
-    }
   }
 
   static Future<double> getPreviousBalanceDueForInvoice(Invoice invoice) async {
