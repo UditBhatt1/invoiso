@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:invoiso/common/common.dart';
+import 'package:invoiso/common/constants.dart' show DefaultValues;
 import 'package:invoiso/models/company_info.dart';
 import 'package:invoiso/models/invoice.dart';
 import 'package:invoiso/utils/amount_in_words.dart';
@@ -11,9 +15,19 @@ import 'package:invoiso/utils/formatters.dart';
 
 const double _thermalMargin = 4 * PdfPageFormat.mm;
 
+double thermalHorizontalMargin(PageSize paper) =>
+    paper == PageSize.thermal58 ? 5 * PdfPageFormat.mm : _thermalMargin;
+
+String thermalItemLabel(Map<String, String> labels) {
+  final label = labels['item']?.trim();
+  return label == null || label.isEmpty || label.toLowerCase() == 'description'
+      ? 'Item'
+      : label;
+}
+
 pw.Page buildThermalTemplate(
   Invoice invoice,
-  CompanyInfo? company,
+  CompanyInfo? profile,
   String currencySymbol,
   String invoicePrefix, {
   bool showGst = true,
@@ -25,7 +39,9 @@ pw.Page buildThermalTemplate(
   bool showAliasName = false,
   bool showDescription = false,
   String datePattern = 'dd/MM/yyyy',
-  String thankYouNote = '',
+  String thankYouNote = DefaultValues.thermalFooter,
+  Uint8List? logoBytes,
+  double logoSize = 0,
   bool showFooterBranding = false,
   PdfColor? themeColor,
   double previousBalanceDue = 0.0,
@@ -57,16 +73,17 @@ pw.Page buildThermalTemplate(
   bool showFssai = true,
   Map<String, String> columnLabels = const {},
 }) {
-  final is58 = pageSize == PageSize.thermal58;
-  final double bodyFs = is58 ? 7 : 6;
-  final double smallFs = is58 ? 6.5 : 5.5;
-  const double boldFs = 6;
+  final company = companyForPrinting(profile);
+  final contentWidth = pageFormat.width - 2 * thermalHorizontalMargin(pageSize);
+  final logo = logoBytes != null && logoBytes.isNotEmpty && logoSize > 0
+      ? pw.MemoryImage(logoBytes)
+      : null;
+  const double bodyFs = 7;
+  const double smallFs = 6.5;
+  const double boldFs = 7;
   const double titleFs = 8.5;
 
-  final totalColumnWidth = is58 ? 30.0 : 40.0;
   final showItemTax = invoice.taxMode == TaxMode.perItem && showTaxColumn;
-  final useDetailedLayout = itemLayout == 'detailed' ||
-      (is58 && showQuantity && showItemTax);
 
   final paymentMethods = {
     for (final payment in invoice.payments)
@@ -74,7 +91,8 @@ pw.Page buildThermalTemplate(
         payment.paymentMethod!,
   };
 
-  var totalQuantity = 0.0;
+  final totalQuantity =
+      invoice.items.fold(0.0, (sum, item) => sum + item.quantity);
 
   pw.Widget sp() =>
       pw.Divider(thickness: 0.5, color: PdfColors.grey600, height: 3);
@@ -87,9 +105,7 @@ pw.Page buildThermalTemplate(
       );
 
   pw.Widget centerText(String text,
-      {double? fontSize,
-      bool bold = false,
-      PdfColor color = PdfColors.black}) {
+      {double? fontSize, bool bold = false, PdfColor color = PdfColors.black}) {
     return pw.Center(
       child: pw.Text(
         text,
@@ -130,193 +146,189 @@ pw.Page buildThermalTemplate(
   }
 
   pw.Widget labelValue(String label, String value,
-      {double? fontSize, bool valueIsBold = false}) {
+      {double? fontSize, bool valueIsBold = false, bool labelIsBold = false}) {
     final size = fontSize ?? bodyFs;
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Expanded(
-          child: pw.Text(label,
-              style: pw.TextStyle(fontSize: size, color: PdfColors.grey800)),
-        ),
-        pw.SizedBox(width: 4),
-        pw.Flexible(
-          child: pw.Text(value,
-              textAlign: pw.TextAlign.right,
-              style: pw.TextStyle(
-                  fontSize: size,
-                  fontWeight: valueIsBold ? pw.FontWeight.bold : pw.FontWeight.normal)),
-        ),
-      ],
-    );
+    final valueStyle = pw.TextStyle(
+        fontSize: size,
+        fontWeight: valueIsBold ? pw.FontWeight.bold : pw.FontWeight.normal);
+    return pw.LayoutBuilder(builder: (context, constraints) {
+      final theme = pw.Theme.of(context).defaultTextStyle;
+      final font =
+          (valueIsBold ? theme.fontBold : theme.font)!.getFont(context);
+      final maxWidth = constraints?.maxWidth ?? contentWidth;
+      final valueWidth = math.min(
+          maxWidth * 0.68, font.stringMetrics(value).advanceWidth * size + 2);
+      return pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Expanded(
+            child: pw.Text(label,
+                style: pw.TextStyle(
+                    fontSize: size,
+                    color: PdfColors.grey800,
+                    fontWeight: labelIsBold
+                        ? pw.FontWeight.bold
+                        : pw.FontWeight.normal)),
+          ),
+          pw.SizedBox(width: 4),
+          pw.SizedBox(
+            width: valueWidth,
+            child: pw.Text(value,
+                textAlign: pw.TextAlign.right, style: valueStyle),
+          ),
+        ],
+      );
+    });
   }
 
   final qtyLabel = invoice.quantityLabel?.isNotEmpty == true
       ? invoice.quantityLabel!
       : 'Qty';
-  // Sub-lines indent past the Sl column; flush left when it's hidden.
-  final detailIndent = showSlNo ? 12.0 : 0.0;
-  final tableIndent = showSlNo ? 14.0 : 0.0;
+  final serialLabel = columnLabels['slNo'] ?? '#';
+  final itemLabel = thermalItemLabel(columnLabels);
+  final rateLabel = columnLabels['price'] ?? 'Rate';
+  final taxRateLabel = showGst ? 'GST%' : (columnLabels['tax'] ?? 'Tax%');
+  final totalLabel = columnLabels['total'] ?? 'Total';
+  final rows = [
+    for (final (index, item) in invoice.items.indexed)
+      (
+        serial: '${index + 1}',
+        name: item.product.displayName(showAliasName),
+        qty:
+            '${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt() : item.quantity.toStringAsFixed(2)}'
+            '${item.effectiveUnit.trim().isEmpty ? '' : ' ${item.effectiveUnit.trim()}'}',
+        rate: AmountFormat.money(item.effectivePrice),
+        tax: '${AppFormatters.formatTaxRate(item.product.tax_rate)}%',
+        total: AmountFormat.money(item.total),
+      ),
+  ];
 
-  pw.Widget? hsnLine(String hsn, double indent) => showHsn &&
-          hsn.trim().isNotEmpty
-      ? pw.Padding(
-          padding: pw.EdgeInsets.only(left: indent),
-          child: pw.Text('$hsnLabel: $hsn',
-              style: pw.TextStyle(
-                  fontSize: smallFs, color: PdfColors.grey700)),
-        )
-      : null;
+  List<pw.Widget> buildItems(pw.Context context) {
+    final style = pw.Theme.of(context).defaultTextStyle;
+    final regularFont = style.font!.getFont(context);
+    final boldFont = style.fontBold!.getFont(context);
+    double columnWidth(String heading, Iterable<String> values) {
+      final headingWidth =
+          boldFont.stringMetrics(heading).advanceWidth * smallFs;
+      return values.fold<double>(
+              headingWidth,
+              (width, value) => math.max(width,
+                  regularFont.stringMetrics(value).advanceWidth * smallFs)) +
+          4;
+    }
 
-  List<pw.Widget> buildItemRows() {
-    final rows = <pw.Widget>[];
-    for (var i = 0; i < invoice.items.length; i++) {
-      final item = invoice.items[i];
-      final qty = '${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt().toString() : item.quantity.toStringAsFixed(2)}'
-          '${item.effectiveUnit.trim().isEmpty ? '' : ' ${item.effectiveUnit}'}';
-      totalQuantity += item.quantity;
-      final rate = AmountFormat.money(item.effectivePrice);
-      final total = AmountFormat.money(item.total);
+    final serialWidth =
+        showSlNo ? columnWidth(serialLabel, rows.map((r) => r.serial)) : 0.0;
+    final qtyWidth =
+        showQuantity ? columnWidth(qtyLabel, rows.map((r) => r.qty)) : 0.0;
+    final rateWidth = columnWidth(rateLabel, rows.map((r) => r.rate));
+    final taxWidth =
+        showItemTax ? columnWidth(taxRateLabel, rows.map((r) => r.tax)) : 0.0;
+    final totalWidth = columnWidth(totalLabel, rows.map((r) => r.total));
+    final requiredWidth =
+        serialWidth + qtyWidth + rateWidth + taxWidth + totalWidth;
+    final detailed = itemLayout == 'detailed' ||
+        contentWidth - requiredWidth <
+            math.max(58, columnWidth(itemLabel, const []));
+    final indent = showSlNo ? math.min(serialWidth, 18.0) : 0.0;
 
-      if (useDetailedLayout) {
-        // Detailed: line1 = sl+name, line2 = qty/rate/gst%/total
-        rows.add(pw.Padding(
+    pw.Widget text(String value, {bool bold = false, bool right = false}) =>
+        pw.Text(value,
+            textAlign: right ? pw.TextAlign.right : pw.TextAlign.left,
+            style: pw.TextStyle(
+                fontSize: smallFs,
+                fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal));
+
+    pw.Widget tableRow(String serial, String name, String qty, String rate,
+        String tax, String total,
+        {bool bold = false}) {
+      pw.Widget numberCell(double width, String value) => pw.Container(
+          width: width,
+          padding: const pw.EdgeInsets.only(left: 3),
+          child: text(value, bold: bold, right: true));
+      return pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          if (showSlNo)
+            pw.SizedBox(width: serialWidth, child: text(serial, bold: bold)),
+          pw.Expanded(child: text(name, bold: bold)),
+          if (showQuantity) numberCell(qtyWidth, qty),
+          numberCell(rateWidth, rate),
+          if (showItemTax) numberCell(taxWidth, tax),
+          numberCell(totalWidth, total),
+        ],
+      );
+    }
+
+    return [
+      sp(),
+      if (detailed)
+        text(showSlNo ? '$serialLabel  $itemLabel' : itemLabel, bold: true)
+      else
+        tableRow(serialLabel, itemLabel, qtyLabel, rateLabel, taxRateLabel,
+            totalLabel,
+            bold: true),
+      sp(),
+      for (final (index, row) in rows.indexed)
+        pw.Padding(
           padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  if (showSlNo)
-                  pw.SizedBox(
-                    width: 12,
-                    child: pw.Text('${i + 1}',
-                        style: pw.TextStyle(fontSize: smallFs)),
-                  ),
-                  pw.Expanded(
-                    child: pw.Text(item.product.displayName(showAliasName),
-                        style: pw.TextStyle(
-                            fontSize: smallFs,
-                            fontWeight: pw.FontWeight.bold)),
-                  ),
-                ],
-              ),
-              pw.Padding(
-                padding: pw.EdgeInsets.only(left: detailIndent),
-                child: pw.Wrap(
-                  spacing: 6,
-                  runSpacing: 2,
-                  children: [
+              if (detailed) ...[
+                text(showSlNo ? '${row.serial}  ${row.name}' : row.name,
+                    bold: true),
+                pw.Padding(
+                  padding: pw.EdgeInsets.only(left: indent),
+                  child: pw.Column(children: [
                     if (showQuantity)
-                      pw.Text('$qtyLabel: $qty', style: pw.TextStyle(fontSize: smallFs)),
-                    pw.Text('${columnLabels['price'] ?? 'Rate'}: $rate',
-                        style: pw.TextStyle(fontSize: smallFs)),
+                      labelValue('$qtyLabel:', row.qty, fontSize: smallFs),
+                    labelValue('$rateLabel:', row.rate, fontSize: smallFs),
                     if (showItemTax)
-                      pw.Text('${AppFormatters.formatTaxRate(item.product.tax_rate)}%',
-                          style: pw.TextStyle(fontSize: smallFs)),
-                    pw.Text('${columnLabels['total'] ?? 'Total'}: $total',
-                        style: pw.TextStyle(fontSize: smallFs, fontWeight: pw.FontWeight.bold)),
+                      labelValue('$taxRateLabel:', row.tax, fontSize: smallFs),
+                    labelValue('$totalLabel:', row.total,
+                        fontSize: smallFs, valueIsBold: true),
+                  ]),
+                ),
+              ] else
+                tableRow(row.serial, row.name, row.qty, row.rate, row.tax,
+                    row.total),
+              pw.Padding(
+                padding: pw.EdgeInsets.only(left: indent),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    if (showHsn &&
+                        invoice.items[index].product.hsncode.trim().isNotEmpty)
+                      text(
+                          '$hsnLabel: ${invoice.items[index].product.hsncode}'),
+                    if (showDescription &&
+                        invoice.items[index].printedDescription.isNotEmpty)
+                      text(invoice.items[index].printedDescription),
+                    if (showDiscount && invoice.items[index].totalDiscount > 0)
+                      labelValue(
+                          '${columnLabels['discount'] ?? 'Discount'}:'
+                              '${invoice.items[index].discountIsPercent ? ' (${AppFormatters.formatTaxRate(invoice.items[index].discount)}%)' : ''}',
+                          '-${AmountFormat.money(invoice.items[index].totalDiscount)}',
+                          fontSize: smallFs),
                   ],
                 ),
               ),
-              if (hsnLine(item.product.hsncode, detailIndent) != null)
-                hsnLine(item.product.hsncode, detailIndent)!,
-              if (showDescription && item.printedDescription.isNotEmpty)
-                pw.Padding(
-                  padding: pw.EdgeInsets.only(left: detailIndent),
-                  child: pw.Text(
-                    item.printedDescription,
-                    style: pw.TextStyle(
-                        fontSize: smallFs, color: PdfColors.grey700),
-                  ),
-                ),
-              if (showDiscount && item.totalDiscount > 0)
-                pw.Padding(
-                  padding: pw.EdgeInsets.only(left: detailIndent),
-                  child: pw.Text(
-                    '${columnLabels['discount'] ?? 'Disc'}: -${AmountFormat.money(item.totalDiscount)}'
-                    '${item.discountIsPercent ? ' (${item.discount == item.discount.roundToDouble() ? item.discount.toInt() : item.discount}%)' : ''}',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, color: PdfColors.orange800),
-                  ),
-                ),
             ],
           ),
-        ));
-      } else {
-        // Table: single-line row
-        rows.add(pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
-          child: pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  if (showSlNo)
-                  pw.SizedBox(
-                    width: 14,
-                    child: pw.Text('${i + 1}',
-                        style: pw.TextStyle(fontSize: smallFs)),
-                  ),
-                  pw.Expanded(
-                    child: pw.Text(item.product.displayName(showAliasName),
-                        style: pw.TextStyle(fontSize: smallFs)),
-                  ),
-                  if (showQuantity)
-                  pw.SizedBox(
-                    width: 36,
-                    child: pw.Text(qty,
-                        textAlign: pw.TextAlign.center,
-                        style: pw.TextStyle(fontSize: smallFs)),
-                  ),
-                  pw.SizedBox(
-                    width: 30,
-                    child: pw.Text(rate,
-                        style: pw.TextStyle(fontSize: smallFs)),
-                  ),
-                  if (showItemTax)
-                    pw.SizedBox(
-                      width: 18,
-                      child: pw.Text('${AppFormatters.formatTaxRate(item.product.tax_rate)}%',
-                          style: pw.TextStyle(fontSize: smallFs)),
-                    ),
-                  pw.SizedBox(
-                    width: totalColumnWidth,
-                    child: pw.Text(total,
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(fontSize: smallFs)),
-                  ),
-                ],
-              ),
-              if (hsnLine(item.product.hsncode, tableIndent) != null)
-                hsnLine(item.product.hsncode, tableIndent)!,
-              if (showDescription && item.printedDescription.isNotEmpty)
-                pw.Padding(
-                  padding: pw.EdgeInsets.only(left: tableIndent),
-                  child: pw.Text(
-                    item.printedDescription,
-                    style: pw.TextStyle(
-                        fontSize: smallFs, color: PdfColors.grey700),
-                  ),
-                ),
-              if (showDiscount && item.totalDiscount > 0)
-                pw.Padding(
-                  padding: pw.EdgeInsets.only(left: tableIndent),
-                  child: pw.Text(
-                    '${columnLabels['discount'] ?? 'Discount'}: -${AmountFormat.money(item.totalDiscount)}'
-                    '${item.discountIsPercent ? ' (${item.discount == item.discount.roundToDouble() ? item.discount.toInt() : item.discount}%)' : ''}',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, color: PdfColors.orange800),
-                  ),
-                ),
-            ],
-          ),
-        ));
-      }
-    }
-    return rows;
+        ),
+      dashedSep(),
+      if (showTotalQuantity && showQuantity) ...[
+        labelValue(
+            'Total $qtyLabel',
+            totalQuantity == totalQuantity.roundToDouble()
+                ? totalQuantity.toInt().toString()
+                : totalQuantity.toStringAsFixed(2),
+            fontSize: smallFs,
+            valueIsBold: true),
+        dashedSep(),
+      ],
+    ];
   }
 
   List<pw.Widget> buildTaxSummary() {
@@ -330,90 +342,97 @@ pw.Page buildThermalTemplate(
       pw.SizedBox(height: 4),
       centerText('=== TAX SUMMARY ===', fontSize: smallFs, bold: true),
       pw.SizedBox(height: 2),
-      labelValue('Taxable Amt:',
-          '$currencySymbol ${AmountFormat.money(totalTaxable)}',
+      labelValue(
+          'Taxable Amt:', '$currencySymbol ${AmountFormat.money(totalTaxable)}',
           fontSize: smallFs),
       if (showCgstSgst && isIndia && invoice.isInterState)
         labelValue('IGST:', '$currencySymbol ${AmountFormat.money(totalTax)}',
             fontSize: smallFs)
       else if (showCgstSgst && isIndia) ...[
-        labelValue('SGST:', '$currencySymbol ${AmountFormat.money(totalTax / 2)}',
+        labelValue(
+            'SGST:', '$currencySymbol ${AmountFormat.money(totalTax / 2)}',
             fontSize: smallFs),
-        labelValue('CGST:', '$currencySymbol ${AmountFormat.money(totalTax / 2)}',
+        labelValue(
+            'CGST:', '$currencySymbol ${AmountFormat.money(totalTax / 2)}',
             fontSize: smallFs),
       ],
-      labelValue('Total Tax:', '$currencySymbol ${AmountFormat.money(totalTax)}',
+      labelValue(
+          'Total Tax:', '$currencySymbol ${AmountFormat.money(totalTax)}',
           fontSize: smallFs),
     ];
   }
 
-  List<pw.Widget> buildPdfBody() {
+  List<pw.Widget> buildPdfBody(pw.Context context) {
     final dateStr = formatPdfDateTime(invoice.date, datePattern,
         showTime: showTimeInPdf, timeFormat: pdfTimeFormat);
     final netTotal = roundNetTotal(invoice.total + previousBalanceDue);
+    final number = invoice.pdfNumberText(invoicePrefix,
+        showLeadingZeros: showLeadingZeros);
+    final footer = thankYouNote.trim();
+    final companyName = showCompanyName ? company?.name ?? '' : '';
+    final address = showAddress ? company?.address ?? '' : '';
+    final contactLines = [
+      if (showPhone && (company?.phone ?? '').isNotEmpty)
+        'Ph: ${company!.phone}',
+      if (showEmail && (company?.email ?? '').isNotEmpty) company!.email,
+      if (showWebsite && (company?.website ?? '').isNotEmpty) company!.website,
+    ];
+    final taxLines = [
+      if (showTaxId && (company?.gstin ?? '').isNotEmpty)
+        '${taxLabel(company?.country)}: ${company!.gstin}',
+      if (showPan && (company?.panNumber ?? '').isNotEmpty)
+        '${panLabel(company?.country)}: ${company!.panNumber}',
+      if (showFssai &&
+          (company?.fssaiCode ?? '').isNotEmpty &&
+          isIndiaCountry(company?.country))
+        'FSSAI: ${company!.fssaiCode}',
+    ];
     return [
       if (invoice.status == 'declined')
         centerText('*** DECLINED ***', fontSize: titleFs, bold: true),
       // ── Business Header ──
       // Scaled relative to 'medium' so the default size stays at titleFs.
-      centerText(showCompanyName ? (company?.name ?? '') : '',
-          fontSize: titleFs *
-              thermalCompanyNameSizeFromKey(companyNameSize).scale /
-              ThermalCompanyNameSize.medium.scale,
-          bold: true),
-      pw.SizedBox(height: 2),
-      if (showAddress && (company?.address ?? '').isNotEmpty)
-        centerText(company!.address, fontSize: smallFs),
-      packedLine([
-        if (showPhone && (company?.phone ?? '').isNotEmpty)
-          'Ph: ${company!.phone}',
-        if (showEmail && (company?.email ?? '').isNotEmpty) company!.email,
-        if (showWebsite && (company?.website ?? '').isNotEmpty)
-          company!.website,
-      ]),
-      packedLine([
-        if (showTaxId && (company?.gstin ?? '').isNotEmpty)
-          '${taxLabel(company?.country)}: ${company!.gstin}',
-        if (showPan && (company?.panNumber ?? '').isNotEmpty)
-          '${panLabel(company?.country)}: ${company!.panNumber}',
-        if (showFssai &&
-            (company?.fssaiCode ?? '').isNotEmpty &&
-            isIndiaCountry(company?.country))
-          'FSSAI: ${company!.fssaiCode}',
-      ]),
-      pw.SizedBox(height: 3),
-      sp(),
-      centerText((invoice.invoiceTitle ?? invoice.type).toUpperCase(), fontSize: boldFs, bold: true),
+      if (logo != null)
+        pw.Center(
+            child: buildCompanyLogo(logo,
+                size: math.min(logoSize * 0.75, contentWidth / 3.5))),
+      if (companyName.isNotEmpty)
+        centerText(companyName,
+            fontSize: titleFs *
+                thermalCompanyNameSizeFromKey(companyNameSize).scale /
+                ThermalCompanyNameSize.medium.scale,
+            bold: true),
+      if (address.isNotEmpty) centerText(address, fontSize: smallFs),
+      if (contactLines.isNotEmpty) packedLine(contactLines),
+      if (taxLines.isNotEmpty) packedLine(taxLines),
+      if (logo != null ||
+          companyName.isNotEmpty ||
+          address.isNotEmpty ||
+          contactLines.isNotEmpty ||
+          taxLines.isNotEmpty) ...[
+        pw.SizedBox(height: 3),
+        sp(),
+      ],
+      centerText((invoice.invoiceTitle ?? invoice.type).toUpperCase(),
+          fontSize: boldFs, bold: true),
       sp(),
       pw.SizedBox(height: 3),
       // ── Invoice meta ──
-      pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-        children: [
-          if (invoice.pdfNumberText(invoicePrefix, showLeadingZeros: showLeadingZeros) != null)
-            pw.Text(
-                '${invoice.thermalNumberLabel}: ${invoice.pdfNumberText(invoicePrefix, showLeadingZeros: showLeadingZeros)}',
-                style: pw.TextStyle(fontSize: bodyFs)),
-          pw.Text('Date: $dateStr',
-              style: pw.TextStyle(fontSize: bodyFs)),
-        ],
-      ),
+      if (number != null)
+        pw.Text('${invoice.thermalNumberLabel}: $number',
+            style: const pw.TextStyle(fontSize: bodyFs)),
+      pw.Text('Date: $dateStr', style: const pw.TextStyle(fontSize: bodyFs)),
       if (invoice.dueDate != null)
-        pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-            pw.Text('Due:', style: pw.TextStyle(fontSize: bodyFs)),
-            pw.Text(DateFormat(datePattern, 'en_US').format(invoice.dueDate!),
-                style: pw.TextStyle(fontSize: bodyFs)),
-          ],
-        ),
+        pw.Text(
+            'Due: ${DateFormat(datePattern, 'en_US').format(invoice.dueDate!)}',
+            style: const pw.TextStyle(fontSize: bodyFs)),
       sp(),
       pw.SizedBox(height: 2),
 
       // ── Customer ──
       pw.Text('Name: ${invoice.customer.name}',
-          style: pw.TextStyle(
-              fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
+          style:
+              pw.TextStyle(fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
       if (showCustomerBusinessName && invoice.customer.businessName.isNotEmpty)
         pw.Text(invoice.customer.businessName,
             style: pw.TextStyle(fontSize: smallFs)),
@@ -424,8 +443,7 @@ pw.Page buildThermalTemplate(
         pw.Text('Ph: ${invoice.customer.phone}',
             style: pw.TextStyle(fontSize: smallFs)),
       if (showCustomerEmail && invoice.customer.email.isNotEmpty)
-        pw.Text(invoice.customer.email,
-            style: pw.TextStyle(fontSize: smallFs)),
+        pw.Text(invoice.customer.email, style: pw.TextStyle(fontSize: smallFs)),
       if (showTaxId && showCustomerGstin && invoice.customer.gstin.isNotEmpty)
         pw.Text('${taxLabel(company?.country)}: ${invoice.customer.gstin}',
             style: pw.TextStyle(fontSize: smallFs)),
@@ -437,111 +455,14 @@ pw.Page buildThermalTemplate(
       if (showShipTo(invoice.customer, customerFields)) ...[
         pw.SizedBox(height: 2),
         pw.Text('Ship To:',
-            style: pw.TextStyle(
-                fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
+            style:
+                pw.TextStyle(fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
         for (final line in shipToLines(invoice.customer, phonePrefix: 'Ph: '))
           pw.Text(line, style: pw.TextStyle(fontSize: smallFs)),
       ],
       pw.SizedBox(height: 3),
 
-      // ── Items header ──
-      sp(),
-      if (useDetailedLayout)
-        pw.Row(
-          children: [
-            if (showSlNo)
-            pw.SizedBox(
-                width: 12,
-                child: pw.Text(columnLabels['slNo'] ?? '#',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            pw.Expanded(
-                child: pw.Text(columnLabels['item'] ?? 'Item',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            pw.Text(columnLabels['total'] ?? 'Total',
-                style: pw.TextStyle(
-                    fontSize: smallFs, fontWeight: pw.FontWeight.bold)),
-          ],
-        )
-      else
-        pw.Row(
-          children: [
-            if (showSlNo)
-            pw.SizedBox(
-                width: 14,
-                child: pw.Text(columnLabels['slNo'] ?? 'Sl',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            pw.Expanded(
-                child: pw.Text(columnLabels['item'] ?? 'Description',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            if (showQuantity)
-            pw.SizedBox(
-                width: 36,
-                child: pw.Text(qtyLabel,
-                    textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            pw.SizedBox(
-                width: 30,
-                child: pw.Text(columnLabels['price'] ?? 'Rate',
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            if (showItemTax)
-              pw.SizedBox(
-                  width: 18,
-                  // GST keeps its statutory heading; otherwise the custom Tax label.
-                  child: pw.Text(showGst ? 'GST%' : (columnLabels['tax'] ?? 'Tax%'),
-                      style: pw.TextStyle(
-                          fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-            pw.SizedBox(
-                width: totalColumnWidth,
-                child: pw.Text(columnLabels['total'] ?? 'Total',
-                    textAlign: pw.TextAlign.right,
-                    style: pw.TextStyle(
-                        fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-          ],
-        ),
-      sp(),
-
-      // ── Item rows ──
-      ...buildItemRows(),
-      dashedSep(),
-      // Total qty sits under the Qty column (table) / the "Qty:" text (detailed).
-      if (showTotalQuantity && showQuantity) ...[
-        if (useDetailedLayout)
-          pw.Padding(
-            padding: pw.EdgeInsets.only(left: detailIndent),
-            child: pw.Text(
-                'Total $qtyLabel:${totalQuantity == totalQuantity.roundToDouble() ? totalQuantity.toInt().toString() : totalQuantity.toStringAsFixed(2)}',
-                style: pw.TextStyle(
-                    fontSize: smallFs, fontWeight: pw.FontWeight.bold)),
-          )
-        else
-          pw.Row(
-            children: [
-              pw.Expanded(
-                  child: pw.Text('Total $qtyLabel',
-                      style: pw.TextStyle(
-                          fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-              pw.SizedBox(
-                  width: 36,
-                  child: pw.Text(
-                      totalQuantity == totalQuantity.roundToDouble()
-                          ? totalQuantity.toInt().toString()
-                          : totalQuantity.toStringAsFixed(2),
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(
-                          fontSize: smallFs, fontWeight: pw.FontWeight.bold))),
-              pw.SizedBox(width: 30),
-              if (showItemTax) pw.SizedBox(width: 18),
-              pw.SizedBox(width: totalColumnWidth),
-            ],
-          ),
-        dashedSep(),
-      ],
+      ...buildItems(context),
 
       // ── Totals ──
       pw.SizedBox(height: 2),
@@ -553,7 +474,8 @@ pw.Page buildThermalTemplate(
       // Taxed charges are part of the taxable value → before the tax row.
       for (final c in invoice.additionalCosts)
         if (invoice.chargeTaxableValue(c) case final v?)
-          labelValue(c.label.isEmpty ? 'Extra Cost' : c.label,
+          labelValue(
+              c.label.isEmpty ? 'Extra Cost' : c.label,
               v < 0
                   ? '-$currencySymbol ${AmountFormat.money(-v)}'
                   : '$currencySymbol ${AmountFormat.money(v)}'),
@@ -562,29 +484,23 @@ pw.Page buildThermalTemplate(
             '$currencySymbol ${AmountFormat.money(invoice.tax)}'),
       for (final c in invoice.additionalCosts)
         if (invoice.chargeTaxableValue(c) == null)
-          labelValue(c.label.isEmpty ? 'Extra Cost' : c.label,
+          labelValue(
+              c.label.isEmpty ? 'Extra Cost' : c.label,
               c.amount < 0
                   ? '-$currencySymbol ${AmountFormat.money(-c.amount)}'
                   : '$currencySymbol ${AmountFormat.money(c.amount)}'),
       if (invoice.invoiceDiscountAmount > 0)
-        labelValue(invoice.invoiceDiscountType == InvoiceDiscountType.percent
-            ? "Extra Discount (${invoice.invoiceDiscountValue.toStringAsFixed(1)}%)"
-            : "Extra Discount ",
-          "-$currencySymbol ${AmountFormat.money(invoice.invoiceDiscountAmount)}",),
+        labelValue(
+          invoice.invoiceDiscountType == InvoiceDiscountType.percent
+              ? "Extra Discount (${invoice.invoiceDiscountValue.toStringAsFixed(1)}%)"
+              : "Extra Discount ",
+          "-$currencySymbol ${AmountFormat.money(invoice.invoiceDiscountAmount)}",
+        ),
 
       pw.SizedBox(height: 2),
-      pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-        children: [
-          pw.Text('TOTAL',
-              style: pw.TextStyle(
-                  fontSize: boldFs, fontWeight: pw.FontWeight.bold)),
-          pw.Text(
-              '$currencySymbol ${AmountFormat.money(invoice.total)}',
-              style: pw.TextStyle(
-                  fontSize: boldFs, fontWeight: pw.FontWeight.bold)),
-        ],
-      ),
+      labelValue(
+          'TOTAL', '$currencySymbol ${AmountFormat.money(invoice.total)}',
+          fontSize: boldFs, valueIsBold: true, labelIsBold: true),
       if (previousBalanceDue > 0) ...[
         labelValue('Prev Balance Due:',
             '$currencySymbol ${AmountFormat.money(previousBalanceDue)}'),
@@ -596,19 +512,12 @@ pw.Page buildThermalTemplate(
         pw.SizedBox(height: 2),
         labelValue('Round off:',
             '$currencySymbol ${AmountFormat.money(netTotal.roundOff)}'),
-        pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-            pw.Text('NET AMOUNT',
-                style: pw.TextStyle(
-                    fontSize: boldFs, fontWeight: pw.FontWeight.bold)),
-            pw.Text('$currencySymbol ${AmountFormat.money(netTotal.rounded)}',
-                style: pw.TextStyle(
-                    fontSize: boldFs, fontWeight: pw.FontWeight.bold)),
-          ],
-        ),
+        labelValue('NET AMOUNT',
+            '$currencySymbol ${AmountFormat.money(netTotal.rounded)}',
+            fontSize: boldFs, valueIsBold: true, labelIsBold: true),
         pw.SizedBox(height: 2),
-        pw.Text(AmountInWords.amount(netTotal.rounded,
+        pw.Text(
+            AmountInWords.amount(netTotal.rounded,
                 indian: invoice.currencyCode == 'INR'),
             style: pw.TextStyle(
                 fontSize: bodyFs - 1, fontStyle: pw.FontStyle.italic)),
@@ -620,20 +529,14 @@ pw.Page buildThermalTemplate(
         pw.SizedBox(height: 2),
         labelValue('Paid:',
             '$currencySymbol ${AmountFormat.money(invoice.amountPaid)}'),
-        pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-            pw.Text(
-                invoice.balanceDue <= 0 ? 'PAID IN FULL' : 'Balance Due',
-                style: pw.TextStyle(
-                    fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
-            if (invoice.balanceDue > 0)
-              pw.Text(
-                  '$currencySymbol ${AmountFormat.money(invoice.balanceDue)}',
-                  style: pw.TextStyle(
-                      fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
-          ],
-        ),
+        if (invoice.balanceDue <= 0)
+          pw.Text('PAID IN FULL',
+              style: pw.TextStyle(
+                  fontSize: bodyFs, fontWeight: pw.FontWeight.bold))
+        else
+          labelValue('Balance Due',
+              '$currencySymbol ${AmountFormat.money(invoice.balanceDue)}',
+              valueIsBold: true, labelIsBold: true),
       ],
 
       // ── Tax summary ──
@@ -661,30 +564,22 @@ pw.Page buildThermalTemplate(
                 fontSize: smallFs, fontStyle: pw.FontStyle.italic)),
       ],
 
-      // ── Thank you ──
-      pw.SizedBox(height: 2),
-      sp(),
-      if (thankYouNote.isNotEmpty)
-        centerText(thankYouNote,
-            fontSize: bodyFs, bold: true, color: PdfColors.grey800),
-      if (showFooterBranding) ...[
-        pw.SizedBox(height: 4),
-        centerText('Generated by Invoiso', fontSize: (smallFs-1), color: PdfColors.grey500),
+      if (footer.isNotEmpty) ...[
+        sp(),
+        centerText(footer, fontSize: bodyFs, bold: true),
       ],
-      pw.SizedBox(height: 4),
     ];
   }
 
   return pw.Page(
     pageFormat: pageFormat,
     theme: pdfTheme,
-    // The 58 mm EZO roll has a centered 48 mm printable band.
     margin: pw.EdgeInsets.symmetric(
-        horizontal: is58 ? 5 * PdfPageFormat.mm : _thermalMargin,
+        horizontal: thermalHorizontalMargin(pageSize),
         vertical: _thermalMargin),
     build: (context) => pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: buildPdfBody(),
+      children: buildPdfBody(context),
     ),
   );
 }

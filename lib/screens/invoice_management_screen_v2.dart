@@ -281,12 +281,13 @@ class _InvoiceManagementScreenV2State
     final type = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+          scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             const Icon(Icons.copy_all, color: Colors.teal),
             const SizedBox(width: 12),
-            Text(AppLocalizations.of(context)!.dashboardDuplicateInvoiceTitle),
+            Expanded(child: Text(AppLocalizations.of(context)!.dashboardDuplicateInvoiceTitle)),
           ],
         ),
         content: Text(
@@ -453,13 +454,14 @@ class _InvoiceManagementScreenV2State
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
+          scrollable: true,
           title: Row(
             children: [
               Icon(Icons.file_download_outlined,
                   color: Theme.of(context).primaryColor),
               const SizedBox(width: 10),
-              Text(AppLocalizations.of(context)!
-                  .invoiceMgmtExportToCsvTitle('${widget.filterType}s')),
+              Expanded(child: Text(AppLocalizations.of(context)!
+                  .invoiceMgmtExportToCsvTitle('${widget.filterType}s'))),
             ],
           ),
           content: SizedBox(
@@ -793,12 +795,13 @@ class _InvoiceManagementScreenV2State
     final saveMode = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+          scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             Icon(Icons.picture_as_pdf, color: Theme.of(ctx).primaryColor),
             const SizedBox(width: 12),
-            Text(AppLocalizations.of(context)!.invoiceMgmtDownloadPdfsTitle),
+            Expanded(child: Text(AppLocalizations.of(context)!.invoiceMgmtDownloadPdfsTitle)),
           ],
         ),
         content: Text(
@@ -851,6 +854,7 @@ class _InvoiceManagementScreenV2State
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
+          scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
@@ -861,9 +865,9 @@ class _InvoiceManagementScreenV2State
               color: Colors.orange,
             ),
             const SizedBox(width: 12),
-            Text(saveMode == 'zip'
+            Expanded(child: Text(saveMode == 'zip'
                 ? AppLocalizations.of(context)!.invoiceMgmtCreatingZipLabel
-                : AppLocalizations.of(context)!.invoiceMgmtGeneratingPdfsLabel),
+                : AppLocalizations.of(context)!.invoiceMgmtGeneratingPdfsLabel)),
           ],
         ),
         content: ValueListenableBuilder<int>(
@@ -955,13 +959,14 @@ class _InvoiceManagementScreenV2State
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
+          scrollable: true,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
               const Icon(Icons.filter_alt_outlined),
               const SizedBox(width: 10),
-              Text(AppLocalizations.of(context)!.invoiceMgmtDownloadByFilterTitle),
+              Expanded(child: Text(AppLocalizations.of(context)!.invoiceMgmtDownloadByFilterTitle)),
             ],
           ),
           content: SizedBox(
@@ -1163,6 +1168,7 @@ class _InvoiceManagementScreenV2State
         context: context,
         barrierDismissible: false,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(children: [
@@ -1172,9 +1178,9 @@ class _InvoiceManagementScreenV2State
                     : Icons.picture_as_pdf,
                 color: Colors.orange),
             const SizedBox(width: 12),
-            Text(saveMode == 'zip'
+            Expanded(child: Text(saveMode == 'zip'
                 ? l10n.invoiceMgmtCreatingZipLabel
-                : l10n.invoiceMgmtGeneratingPdfsLabel),
+                : l10n.invoiceMgmtGeneratingPdfsLabel)),
           ]),
           content: ValueListenableBuilder<int>(
             valueListenable: progress,

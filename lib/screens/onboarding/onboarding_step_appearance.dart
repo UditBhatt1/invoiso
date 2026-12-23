@@ -28,7 +28,7 @@ class OnboardingStepAppearance extends StatelessWidget {
             (e["template"] as InvoiceTemplate).supportsPageSize(pageSize))
         .toList();
 
-    return SingleChildScrollView(
+    return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

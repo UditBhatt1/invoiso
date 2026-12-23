@@ -20,6 +20,8 @@ import 'package:invoiso/models/customer_field_settings.dart';
 import 'package:invoiso/models/invoice.dart';
 import 'package:invoiso/services/pdf/pdf_font_service.dart';
 import 'package:invoiso/services/thermal_printer_service_v1.dart';
+import 'package:invoiso/services/invoice_pdf_services.dart';
+import 'package:invoiso/l10n/app_localizations.dart';
 import 'pdf_settings.dart';
 import 'pdf_widgets.dart';
 import 'pdf_template_classic.dart';
@@ -166,6 +168,7 @@ class PDFService {
       BackendServices.settings.getSetting(SettingKey.showTaxIdInPdf), // 73
       BackendServices.settings.getSetting(SettingKey.showHsnColumn), // 74
       BackendServices.settings.getSetting(SettingKey.columnLabels), // 75
+      BackendServices.settings.getSetting(SettingKey.thermalFooter), // 76
     ]);
     // Installed .invoiso template, decoded in memory only; replaces a custom layout.
     final pack = paper == null
@@ -220,6 +223,7 @@ class PDFService {
       logoSizePx: logoSizePx(results[13] as String),
       logoBytes: _cachedLogoBytes(base64Logo),
       thankYouNote: (results[15] as String?) ?? DefaultValues.thankYouNote,
+      thermalFooterOverride: results[76] as String?,
       datePattern: datePattern,
       showFooterBranding: results[16] as bool,
       themeColor:
@@ -819,7 +823,9 @@ class PDFService {
           showAliasName: s.showAliasName,
           showDescription: s.showDescription,
           datePattern: s.datePattern,
-          thankYouNote: s.thankYouNote,
+          thankYouNote: s.thermalFooter,
+          logoBytes: s.showLogo ? s.logoBytes : null,
+          logoSize: s.logoSizePx,
           showFooterBranding: s.showFooterBranding,
           themeColor: s.themeColor,
           previousBalanceDue: effectivePreviousBalance,
@@ -845,8 +851,7 @@ class PDFService {
           showAddress: s.showAddress,
         ));
       case InvoiceTemplate.gridClassic:
-        pw.MultiPage gridPage({required bool brandingInFrame}) =>
-            buildGridClassicTemplate(
+        pdf.addPage(buildGridClassicTemplate(
           invoice,
           s.company,
           currencySymbol,
@@ -915,17 +920,7 @@ class PDFService {
           showFssai: s.showFssai,
           showAddress: s.showAddress,
           showLogo: s.showLogo,
-          brandingInFrame: brandingInFrame,
-        );
-        // Single page: branding inside the frame (can't be cropped off).
-        // Multi-page: re-render with branding in the page footer only, so the
-        // in-frame branding line can never push a near-empty extra page.
-        pdf.addPage(gridPage(brandingInFrame: true));
-        if (s.showFooterBranding && pdf.document.pdfPageList.pages.length > 1) {
-          final multiPagePdf = pw.Document(theme: s.pdfTheme);
-          multiPagePdf.addPage(gridPage(brandingInFrame: false));
-          return multiPagePdf;
-        }
+        ));
     }
     return pdf;
   }
@@ -1098,15 +1093,18 @@ class PDFService {
                   // Drafts are preview-only until finalized.
                   if (!invoice.isDraft && Platform.isAndroid)
                     PopupMenuButton<String>(
-                      tooltip: 'PDF actions',
+                      tooltip: AppLocalizations.of(dialogContext)!.printerPdfActions,
                       onSelected: (action) async {
                         try {
                           switch (action) {
                             case 'print':
-                              await Printing.layoutPdf(
-                                format: printedFormat ?? PdfPageFormat.a4,
-                                dynamicLayout: false,
-                                onLayout: (_) async => pdfBytes,
+                              await InvoicePdfServices.printOnAndroid(
+                                dialogContext, invoice, systemOnly: true,
+                                systemPreview: () => Printing.layoutPdf(
+                                  format: printedFormat ?? PdfPageFormat.a4,
+                                  dynamicLayout: false,
+                                  onLayout: (_) async => pdfBytes,
+                                ),
                               );
                             case 'save':
                               await _downloadWithPicker(context, pdfBytes, invoice,
@@ -1122,10 +1120,11 @@ class PDFService {
                           }
                         }
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'print', child: Text('Print PDF via Android')),
-                        PopupMenuItem(value: 'save', child: Text('Download PDF')),
-                        PopupMenuItem(value: 'share', child: Text('Share PDF')),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(value: 'print', child: Text(
+                            AppLocalizations.of(dialogContext)!.printerPrintPdfViaAndroid)),
+                        PopupMenuItem(value: 'save', child: Text(AppLocalizations.of(dialogContext)!.actionDownloadPdf)),
+                        const PopupMenuItem(value: 'share', child: Text('Share PDF')),
                       ],
                     ),
                   if (!invoice.isDraft && !Platform.isAndroid) ...[

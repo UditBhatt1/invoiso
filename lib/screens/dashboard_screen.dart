@@ -178,6 +178,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.companyMgmtSwitchConfirmTitle),
         content: Text(l10n.companyMgmtSwitchConfirmBody(company.name)),
         actions: [
@@ -758,7 +759,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         ],
                       ),
                     ),
-                    if (_companyName?.isNotEmpty == true)
+                    if (_companyName?.trim().isNotEmpty == true)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                         child: PopupMenuButton<String>(
@@ -800,8 +801,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                           .colorScheme
                                           .onSurfaceVariant),
                                   const SizedBox(width: 10),
-                                  Text(AppLocalizations.of(context)!
-                                      .companyMgmtTitle),
+                                  Expanded(child: Text(AppLocalizations.of(context)!
+                                      .companyMgmtTitle)),
                                 ],
                               ),
                             ),
@@ -1587,6 +1588,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 class DashboardHome extends ConsumerStatefulWidget {
   final Function(Invoice) onEditInvoice;
   final Function(Invoice, String) onCloneInvoice;
+  final Future<void> Function(BuildContext, Invoice) printDocument;
   final User user;
   // "New: Template Marketplace" banner (state kept by the dashboard shell).
   final bool showMarketplaceBanner;
@@ -1596,6 +1598,7 @@ class DashboardHome extends ConsumerStatefulWidget {
     required this.onEditInvoice,
     required this.onCloneInvoice,
     required this.user,
+    this.printDocument = InvoicePdfServices.generatePDF,
     this.showMarketplaceBanner = false,
     this.onOpenMarketplace,
     this.onDismissMarketplace,
@@ -1784,12 +1787,13 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             const Icon(Icons.keyboard_outlined),
             const SizedBox(width: 12),
-            Text(AppLocalizations.of(context)!.dashboardKeyboardShortcutsTitle),
+            Expanded(child: Text(AppLocalizations.of(context)!.dashboardKeyboardShortcutsTitle)),
           ],
         ),
         content: SizedBox(
@@ -1801,7 +1805,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Row(
                         children: [
-                          Container(
+                          Flexible(child: Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
@@ -1817,7 +1821,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
                             child: Text(s.$1,
                                 style: const TextStyle(
                                     fontSize: 12, fontWeight: FontWeight.w600)),
-                          ),
+                          )),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(s.$2,
@@ -1955,7 +1959,9 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
       iconColor: const Color(0xFF7C3AED),
       backgroundColor: const Color(0xFFF5F3FF),
       borderColor: const Color(0xFFDDD6FE),
-      title: Row(
+      title: Wrap(
+        spacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             AppLocalizations.of(context)!.dashboardThemeBannerTitle,
@@ -1964,7 +1970,6 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
                 fontSize: 13,
                 color: Color(0xFF5B21B6)),
           ),
-          const SizedBox(width: 6),
           const _BetaTag(),
         ],
       ),
@@ -3481,12 +3486,13 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
     final type = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             const Icon(Icons.copy_all, color: Colors.teal),
             const SizedBox(width: 12),
-            Text(l10n.dashboardDuplicateInvoiceTitle),
+            Expanded(child: Text(l10n.dashboardDuplicateInvoiceTitle)),
           ],
         ),
         content: Text(
@@ -4175,6 +4181,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
   // ── Shared: Compact Recent Invoices ─────────────────────────────────────────
 
   Widget _buildCompactRecentInvoices({int limit = 7, bool stacked = false}) {
+    final useCards = stacked || Theme.of(context).platform == TargetPlatform.android;
     final invoices = recentInvoices.take(limit).toList();
     return Container(
       padding: const EdgeInsets.all(18),
@@ -4207,7 +4214,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
             ],
           ),
           const SizedBox(height: 4),
-          if (!stacked) Padding(
+          if (!useCards) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
               children: [
@@ -4266,7 +4273,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
             )
           else
             for (final invoice in invoices)
-              _buildCompactInvoiceRow(invoice, stacked: stacked),
+              _buildCompactInvoiceRow(invoice, stacked: useCards),
         ],
       ),
     );
@@ -4325,11 +4332,20 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
             ? () => widget.onEditInvoice(inv)
             : null,
         actions: [
-          if (!inv.isDraft)
+          if (!inv.isDraft) ...[
             PopupMenuItem(
               value: () { PDFService.downloadPDF(context, inv); },
               child: Text(l10n.actionDownloadPdf),
             ),
+            PopupMenuItem(
+              value: () { widget.printDocument(context, inv); },
+              child: Row(children: [
+                const Icon(Icons.print_outlined, size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: Text(l10n.actionPrint)),
+              ]),
+            ),
+          ],
           if (canTrashInvoice(widget.user, inv))
             PopupMenuItem(
               value: () => _showDeleteDialog(inv),

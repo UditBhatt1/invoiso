@@ -1715,8 +1715,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   }
 
   Widget _headerBarV2({bool mobile = false}) {
-    return ResponsiveListToolbar(
-      primary: Column(
+    final title = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
@@ -1739,13 +1738,8 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
               ),
             ),
         ],
-      ),
-      actions: Wrap(
-        alignment: WrapAlignment.end,
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
+    );
+    final actions = <Widget>[
           if (!mobile)
             OutlinedButton.icon(
               onPressed: _showImportDialog,
@@ -1848,13 +1842,26 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
               AppLocalizations.of(context)!.customerMgmtNewCustomerButton,
             ),
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              minimumSize: mobile ? const Size(0, 48) : null,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
               ),
             ),
           ),
-        ],
+    ];
+    if (mobile) {
+      return CatalogOverviewHeader(
+          title: title, menu: actions.first, primaryAction: actions.last);
+    }
+    return ResponsiveListToolbar(
+      primary: title,
+      actions: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: actions,
       ),
     );
   }

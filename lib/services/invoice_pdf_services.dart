@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:invoiso/services/backend_services.dart';
+import 'package:invoiso/services/android_invoice_printing.dart';
 import 'package:invoiso/models/invoice.dart';
 import 'package:invoiso/models/refund.dart';
 import 'package:invoiso/services/pdf_service.dart';
@@ -18,22 +19,26 @@ import 'package:invoiso/l10n/app_localizations.dart';
 import 'package:invoiso/widgets/return_l10n.dart';
 
 class InvoicePdfServices {
-  static bool _androidPrintPending = false;
+  static final _androidPrinting = AndroidInvoicePrinting();
 
-  static Future<void> generatePDF(BuildContext context, Invoice invoice) async {
+  static Future<void> printOnAndroid(BuildContext context, Invoice invoice, {
+    Future<void> Function()? systemPreview,
+    bool systemOnly = false,
+  }) async {
     if (invoice.isDraft) return;
-    if (Platform.isAndroid) {
-      if (_androidPrintPending) return;
-      _androidPrintPending = true;
-      try {
-        final preferences =
-            await AndroidPrinterPreferences.load(BackendServices.settings);
-        if (!context.mounted) return;
-        if (preferences.connection == AndroidPrintConnection.bluetooth) {
-          await ThermalPrinterService.printBluetooth(context, invoice,
-              preferences: preferences);
-        } else {
-          final paper = await PDFService.choosePdfPaper(context);
+    await _androidPrinting.print(
+        context,
+        document: (invoice.id, invoice.type, invoice.date),
+        loadPreferences: () => AndroidPrinterPreferences.load(BackendServices.settings),
+        sendBluetooth: (preferences) =>
+            ThermalPrinterService.sendBluetooth(invoice, preferences),
+        systemOnly: systemOnly,
+        printSystem: (fallbackPaper) async {
+          if (fallbackPaper == null && systemPreview != null) {
+            await systemPreview();
+            return;
+          }
+          final paper = fallbackPaper ?? await PDFService.choosePdfPaper(context);
           if (paper == null || !context.mounted) return;
           final dateFmt = await BackendServices.settings.getDateFormat();
           final pdf = await PDFService.generateInvoicePDF(invoice,
@@ -45,17 +50,14 @@ class InvoicePdfServices {
             dynamicLayout: false,
             onLayout: (_) async => bytes,
           );
-        }
-      } catch (error) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Unable to print: ${printerErrorMessage(error)}')));
-        }
-      } finally {
-        _androidPrintPending = false;
-      }
-      return;
-    }
+        },
+      );
+
+  }
+
+  static Future<void> generatePDF(BuildContext context, Invoice invoice) async {
+    if (invoice.isDraft) return;
+    if (Platform.isAndroid) return printOnAndroid(context, invoice);
     try {
       final template = await BackendServices.settings.getInvoiceTemplate();
       if (template == InvoiceTemplate.thermal) {
@@ -343,7 +345,7 @@ class InvoicePdfServices {
                     .attachmentsMenuLabel(attachmentCount))),
           TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close')),
+              child: Text(AppLocalizations.of(context)!.actionClose)),
         ],
       ),
     );

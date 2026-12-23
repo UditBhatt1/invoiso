@@ -13,7 +13,7 @@ import 'package:invoiso/services/pdf/pdf_settings.dart';
 class PdfPreviewSample {
   static CompanyInfo fallbackCompany() {
     return CompanyInfo(
-      name: 'YOUR COMPANY NAME',
+      name: 'SAMPLE TRADING CO.',
       address: '123 Sample Street, Sample City - 000000',
       phone: '+91 00000 00000',
       email: 'company@example.com',

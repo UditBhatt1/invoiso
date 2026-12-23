@@ -24,6 +24,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:printing/printing.dart';
 import 'package:invoiso/services/thermal_printer_service_v1.dart';
+import 'package:invoiso/services/invoice_pdf_services.dart';
 import 'package:invoiso/models/custom_invoice_layout.dart';
 import 'package:invoiso/models/custom_field_def.dart';
 import 'package:invoiso/models/invoice.dart';
@@ -64,6 +65,7 @@ class PdfSettingsScreenV2 extends ConsumerStatefulWidget {
 
 class _PdfSettingsScreenV2State extends ConsumerState<PdfSettingsScreenV2> {
   Uint8List? _previewPdfBytes;
+  PdfPageFormat? _previewPrintedFormat;
   bool _previewIsLoading = true;
   bool _useLivePdfPreview = true;
   Timer? _previewDebounceTimer;
@@ -581,6 +583,7 @@ class _PdfSettingsScreenV2State extends ConsumerState<PdfSettingsScreenV2> {
         logoSizePx: base.logoSizePx,
         logoBytes: base.logoBytes,
         thankYouNote: base.thankYouNote,
+        thermalFooterOverride: base.thermalFooterOverride,
         datePattern: base.datePattern,
         showFooterBranding: base.showFooterBranding,
         themeColor: _previewedThemeColorHex != null
@@ -664,6 +667,7 @@ class _PdfSettingsScreenV2State extends ConsumerState<PdfSettingsScreenV2> {
       if (mounted && request == _previewRequest) {
         setState(() {
           _previewPdfBytes = bytes;
+          _previewPrintedFormat = doc.document.pdfPageList.pages.first.pageFormat;
           _previewIsLoading = false;
           _previewVersion++;
         });
@@ -880,28 +884,39 @@ class _PdfSettingsScreenV2State extends ConsumerState<PdfSettingsScreenV2> {
 
   Future<void> _handlePrintPreview() async {
     final l10n = AppLocalizations.of(context)!;
-    if (_previewPdfBytes == null) {
+    final bytes = _previewPdfBytes;
+    if (bytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.pdfLayoutPreviewGenerating)),
       );
       return;
     }
     try {
-      if (_previewedTemplate == InvoiceTemplate.thermal) {
-        final sampleInvoice = _previewSampleInvoice(_basePdfSettings);
-        await ThermalPrinterService.printInvoice(context, sampleInvoice);
-      } else {
-        final pageFmt = PDFService.pageSizeToFormat(_previewedPageSize);
-        final isLandscape = _previewedLandscape &&
-            (_previewedTemplate == InvoiceTemplate.gridClassic ||
-                _previewedBlockLayout != null);
-        final effectiveFormat = isLandscape ? pageFmt.landscape : pageFmt;
+      final thermal = _previewedTemplate == InvoiceTemplate.thermal;
+      if (thermal && !Platform.isAndroid) {
+        await ThermalPrinterService.printInvoice(
+            context, _previewSampleInvoice(_basePdfSettings));
+        return;
+      }
+      final pageFmt = PDFService.pageSizeToFormat(_previewedPageSize);
+      final isLandscape = _previewedLandscape &&
+          (_previewedTemplate == InvoiceTemplate.gridClassic ||
+              _previewedBlockLayout != null);
+      final effectiveFormat = _previewedTemplate == InvoiceTemplate.thermal
+          ? _previewPrintedFormat ?? pageFmt
+          : (isLandscape ? pageFmt.landscape : pageFmt);
 
-        await Printing.layoutPdf(
-          format: effectiveFormat,
-          name: 'Invoiso_${_previewedTemplate.name}_preview',
-          onLayout: (format) async => _previewPdfBytes!,
-        );
+      Future<void> printPreview() => Printing.layoutPdf(
+        format: effectiveFormat,
+        name: 'Invoiso_${_previewedTemplate.name}_preview',
+        onLayout: (format) async => bytes,
+      );
+      if (Platform.isAndroid) {
+        await InvoicePdfServices.printOnAndroid(
+            context, _previewSampleInvoice(_basePdfSettings),
+            systemOnly: !thermal, systemPreview: printPreview);
+      } else {
+        await printPreview();
       }
     } catch (e) {
       if (!mounted) return;

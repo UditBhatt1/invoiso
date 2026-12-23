@@ -23,6 +23,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
+    final printRequests = <Invoice>[];
     const itemName = 'Extra long product name for the recent invoice details';
     await tester.runAsync(() async {
       sqfliteFfiInit();
@@ -87,6 +88,7 @@ void main() {
               password: '',
               userType: 'admin',
             ),
+            printDocument: (_, invoice) async => printRequests.add(invoice),
             onEditInvoice: (_) {},
             onCloneInvoice: (_, __) {},
           ),
@@ -136,6 +138,17 @@ void main() {
       of: find.widgetWithText(MobileCatalogRow, '#PHONE-123'),
       matching: find.byTooltip('More actions'),
     );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('Download PDF'), findsOneWidget);
+    final printAction = find.widgetWithText(PopupMenuItem<VoidCallback>, 'Print');
+    expect(printAction, findsOneWidget);
+    expect(tester.getTopLeft(printAction).dy,
+        greaterThan(tester.getTopLeft(find.text('Download PDF')).dy));
+    await tester.tap(printAction);
+    await tester.pumpAndSettle();
+    expect(printRequests.map((invoice) => invoice.id), ['dashboard-sale']);
+
     Future<void> chooseDelete() async {
       await tester.tap(menu);
       await tester.pumpAndSettle();

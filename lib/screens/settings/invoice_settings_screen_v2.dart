@@ -1,3 +1,4 @@
+import 'package:invoiso/services/pdf/pdf_settings.dart' show resolveThermalFooter;
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,6 +33,7 @@ class _InvoiceSettingsScreenV2State
   final TextEditingController additionalInfoController =
       TextEditingController();
   final TextEditingController thankYouController = TextEditingController();
+  final _thermalFooterController = TextEditingController();
   final TextEditingController defaultTaxRateController =
       TextEditingController();
   final TextEditingController creditNotePrefixController =
@@ -115,6 +117,12 @@ class _InvoiceSettingsScreenV2State
     _loadSettings();
   }
 
+  @override
+  void dispose() {
+    _thermalFooterController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadSettings() async {
     final settingsRepo = ref.read(settingsRepositoryProvider);
     final invoiceRepo = ref.read(invoiceRepositoryProvider);
@@ -166,6 +174,7 @@ class _InvoiceSettingsScreenV2State
       settingsRepo.getSetting(SettingKey.showTaxColumn),
       settingsRepo.getAmountSeparator(), // 44
       settingsRepo.getSetting(SettingKey.showHsnColumn), // 45
+      settingsRepo.getSetting(SettingKey.thermalFooter), // 46
     ]);
 
     if (!mounted) return;
@@ -190,6 +199,8 @@ class _InvoiceSettingsScreenV2State
       invoicePrefixController.text = (results[1] as String?) ?? 'INV';
       additionalInfoController.text = (results[2] as String?) ?? '';
       thankYouController.text = (results[3] as String?) ?? '';
+      _thermalFooterController.text = resolveThermalFooter(
+          results[46] as String?, thankYouController.text);
 
       _selectedCurrencyCode = (results[4] as CurrencyOption).code;
       _selectedDateFormat = results[5] as DateFormatOption;
@@ -283,6 +294,7 @@ class _InvoiceSettingsScreenV2State
             SettingKey.additionalInfo, additionalInfoController.text),
         settingsRepo.setSetting(
             SettingKey.thankYouNote, thankYouController.text),
+        settingsRepo.setSetting(SettingKey.thermalFooter, _thermalFooterController.text.trim()),
         settingsRepo.setCurrency(_selectedCurrencyCode),
         settingsRepo.setDateFormat(_selectedDateFormat),
         settingsRepo.setAmountSeparator(_amountSeparator),
@@ -872,6 +884,15 @@ class _InvoiceSettingsScreenV2State
                       maxLength: 300,
                     ),
                   )),
+        ),
+        TextField(
+          controller: _thermalFooterController,
+          maxLength: 300,
+          maxLines: 2,
+          decoration: _fieldDecorationV2(context,
+              label: 'Thermal receipt footer',
+              prefixIcon: const Icon(Icons.receipt_long_outlined))
+              .copyWith(helperText: 'Leave blank to hide the footer message.'),
         ),
         _toggleCardV2(
           title: l10n.invoiceSettingsHideInvoiceNumberLabel,

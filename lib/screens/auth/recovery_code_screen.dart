@@ -46,6 +46,7 @@ Future<void> maybeOfferRecoveryCode(BuildContext context, WidgetRef ref, User us
     builder: (ctx) {
       final l10n = AppLocalizations.of(ctx)!;
       return AlertDialog(
+        scrollable: true,
         icon: const Icon(Icons.key_outlined, size: 32),
         title: Text(l10n.recoveryCodePromptTitle),
         content: Text(l10n.recoveryCodePromptBody),

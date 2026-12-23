@@ -96,6 +96,7 @@ class AppLayout {
 class DefaultValues {
   static const String additionalNote = "";
   static const String thankYouNote = "";
+  static const String thermalFooter = "Thank you! Come again.";
   static const LogoPosition logoPosition = LogoPosition.left;
   static const int additionalNotesLength = 1000;
   static const int privateNotesLength = 2500;

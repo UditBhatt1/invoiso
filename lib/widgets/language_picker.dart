@@ -67,7 +67,9 @@ class LanguagePicker extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(appLanguageLabel(locale)),
+        Flexible(
+            child: Text(appLanguageLabel(locale),
+                overflow: TextOverflow.ellipsis)),
         if (!isEnglish) ...[
           const SizedBox(width: 6),
           const BetaBadge(),
@@ -94,6 +96,7 @@ class LanguagePicker extends ConsumerWidget {
     }
 
     return DropdownButtonFormField<Locale>(
+      isExpanded: true,
       value: selected,
       decoration: InputDecoration(
         labelText: l10n.commonLanguage,

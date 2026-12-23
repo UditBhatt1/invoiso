@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
@@ -39,6 +40,7 @@ internal class PairedThermalPrinter(
     private var permissionResult: MethodChannel.Result? = null
     private var pendingAction: ((BluetoothAdapter) -> Any?)? = null
     private var busy = false
+    private val lifecycle = Any()
     @Volatile private var closed = false
 
     init {
@@ -57,8 +59,15 @@ internal class PairedThermalPrinter(
                         result.error("invalid_job", "Select a paired printer and a valid print job.", null)
                     } else {
                         withPermission(result) { adapter ->
-                            transfer(adapter, address, bytes)
-                            null
+                            transfer(
+                                adapter, address, if (call.method == "send") bytes else null,
+                                Transmission(
+                                    insecure = call.argument<String>("rfcomm") == "insecure",
+                                    chunkBytes = (call.argument<Int>("chunkBytes") ?: 512).coerceIn(64, 4096),
+                                    chunkDelayMs = (call.argument<Int>("chunkDelayMs") ?: 8).coerceIn(0, 100),
+                                    closeDelayMs = (call.argument<Int>("closeDelayMs") ?: 300).coerceIn(0, 3000)
+                                )
+                            )
                         }
                     }
                 }
@@ -72,6 +81,10 @@ internal class PairedThermalPrinter(
         PackageManager.PERMISSION_GRANTED
 
     private fun withPermission(result: MethodChannel.Result, action: (BluetoothAdapter) -> Any?) {
+        if (closed) {
+            result.error("closed", "Printer transport closed.", null)
+            return
+        }
         if (busy || permissionResult != null) {
             result.error("busy", "A printer operation is already in progress.", null)
             return
@@ -110,16 +123,16 @@ internal class PairedThermalPrinter(
                 val value = action(adapter)
                 main.post { busy = false; result.success(value) }
             } catch (e: PrinterError) {
-                main.post { busy = false; result.error(e.code, e.message, null) }
-            } catch (_: SecurityException) {
+                main.post { busy = false; result.error(e.code, e.message, e.events) }
+            } catch (e: SecurityException) {
                 main.post {
                     busy = false
-                    result.error("permission_denied", "Allow Nearby devices access for Invoiso.", null)
+                    result.error("permission_denied", "Allow Nearby devices access for Invoiso.", listOf(e.javaClass.simpleName))
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 main.post {
                     busy = false
-                    result.error("bluetooth_error", "Could not access Bluetooth. Check Android Bluetooth settings.", null)
+                    result.error("bluetooth_error", "Could not access Bluetooth. Check Android Bluetooth settings.", listOf(e.javaClass.simpleName))
                 }
             }
         }
@@ -128,48 +141,111 @@ internal class PairedThermalPrinter(
     private fun supportsClassic(device: BluetoothDevice): Boolean =
         device.type != BluetoothDevice.DEVICE_TYPE_LE
 
-    private fun transfer(adapter: BluetoothAdapter, address: String, bytes: ByteArray?) {
+    private data class Transmission(
+        val insecure: Boolean,
+        val chunkBytes: Int,
+        val chunkDelayMs: Int,
+        val closeDelayMs: Int
+    )
+
+    private fun transfer(
+        adapter: BluetoothAdapter,
+        address: String,
+        bytes: ByteArray?,
+        options: Transmission
+    ): List<String> {
+        val events = mutableListOf("Bluetooth on")
         val device = adapter.bondedDevices.firstOrNull { it.address == address && supportsClassic(it) }
-            ?: throw PrinterError("not_paired", "Pair this printer in Android settings, then select it again.")
+            ?: throw PrinterError("not_paired", "Pair this printer in Android settings, then select it again.", events)
+        val start = SystemClock.elapsedRealtime()
+        fun elapsed() = SystemClock.elapsedRealtime() - start
+        val mode = if (options.insecure) "insecure" else "secure"
+        events.add("Opening $mode RFCOMM (SPP)")
         var connected = false
-        val link = try {
-            device.createRfcommSocketToServiceRecord(SPP)
-        } catch (_: IOException) {
-            throw PrinterError("connect_failed", "Could not open the printer connection.")
-        }
-        socket.set(link)
+        var writeAttempted = false
+        var sent = 0
+        var chunks = 0
+        var link: BluetoothSocket? = null
         try {
-            if (closed) throw IOException("Printer transport closed")
-            withTimeout(link, 12) { link.connect() }
-            connected = true
-            if (bytes != null) {
-                withTimeout(link, 20) {
-                    link.outputStream.write(bytes)
-                    link.outputStream.flush()
-                }
+            val active = synchronized(lifecycle) {
+                if (closed) throw IOException("Printer transport closed")
+                val created = if (options.insecure) device.createInsecureRfcommSocketToServiceRecord(SPP)
+                    else device.createRfcommSocketToServiceRecord(SPP)
+                socket.set(created)
+                created
             }
-        } catch (e: IOException) {
+            link = active
+            withTimeout(active, 12_000) { active.connect() }
+            connected = true
+            events.add("RFCOMM connected at ${elapsed()} ms")
+            if (bytes != null) {
+                val writeStart = elapsed()
+                events.add("Writing ${bytes.size} bytes, chunk ${options.chunkBytes} bytes, " +
+                    "gap ${options.chunkDelayMs} ms, close delay ${options.closeDelayMs} ms")
+                val gaps = (bytes.size - 1L) / options.chunkBytes
+                withTimeout(active, 20_000 + gaps * options.chunkDelayMs) { live ->
+                    val output = active.outputStream
+                    while (sent < bytes.size) {
+                        if (!live() || closed) throw IOException("Printer connection closed")
+                        val count = minOf(options.chunkBytes, bytes.size - sent)
+                        writeAttempted = true
+                        output.write(bytes, sent, count)
+                        sent += count
+                        chunks++
+                        if (sent < bytes.size && options.chunkDelayMs > 0) {
+                            Thread.sleep(options.chunkDelayMs.toLong())
+                        }
+                    }
+                    output.flush()
+                }
+                events.add("Flush returned at ${elapsed()} ms (write duration ${elapsed() - writeStart} ms)")
+                if (options.closeDelayMs > 0) {
+                    Thread.sleep(options.closeDelayMs.toLong())
+                }
+                if (closed) throw IOException("Printer transport closed")
+            }
+        } catch (e: Exception) {
+            // Exception messages can contain device addresses. Record the type and
+            // phase only. Once write() has been called, an error can mean partial output.
             val timedOut = e is PrinterTimeout
-            if (connected && bytes != null) {
-                val outcome = if (timedOut) "timed out" else "failed"
+            events.add("${e.javaClass.simpleName} at ${elapsed()} ms")
+            if (writeAttempted) {
                 throw PrinterError(if (timedOut) "write_timeout" else "write_failed",
-                    "Sending $outcome. Check the receipt before printing again; it may have printed partially.")
+                    "Bluetooth transfer interrupted. Check the printer before printing again; it may have printed partially.",
+                    events)
+            }
+            if (e is SecurityException) {
+                throw PrinterError("permission_denied", "Allow Nearby devices access for Invoiso.", events)
+            }
+            if (connected) {
+                throw PrinterError("stream_failed", "Connected, but could not open the printer output stream.", events)
             }
             throw PrinterError(if (timedOut) "connect_timeout" else "connect_failed",
-                "Could not connect to the printer. Check that it is on, nearby, and free to connect.")
+                "Could not connect to the printer. Check that it is on, nearby, and free to connect.", events)
         } finally {
-            socket.compareAndSet(link, null)
-            closeSocket(link)
+            if (bytes != null) {
+                events.add("Socket accepted $sent/${bytes.size} bytes in $chunks completed writes")
+            }
+            if (link != null) {
+                socket.compareAndSet(link, null)
+                val failure = closeSocket(link)
+                events.add(if (failure == null) "RFCOMM closed at ${elapsed()} ms"
+                    else "RFCOMM close failed at ${elapsed()} ms (${failure.javaClass.simpleName})")
+            }
         }
+        return events
     }
 
-    private fun withTimeout(link: BluetoothSocket, seconds: Long, operation: () -> Unit) {
+    private fun withTimeout(link: BluetoothSocket, millis: Long, operation: (() -> Boolean) -> Unit) {
         val finished = AtomicBoolean(false)
-        val timer = watchdog.schedule({
-            if (finished.compareAndSet(false, true)) closeSocket(link)
-        }, seconds, TimeUnit.SECONDS)
+        val timer = synchronized(lifecycle) {
+            if (closed) throw IOException("Printer transport closed")
+            watchdog.schedule({
+                if (finished.compareAndSet(false, true)) closeSocket(link)
+            }, millis, TimeUnit.MILLISECONDS)
+        }
         try {
-            operation()
+            operation { !finished.get() }
         } finally {
             val completed = finished.compareAndSet(false, true)
             timer.cancel(false)
@@ -177,21 +253,32 @@ internal class PairedThermalPrinter(
         }
     }
 
-    private fun closeSocket(link: BluetoothSocket?) {
-        try { link?.close() } catch (_: IOException) { }
-    }
+    private fun closeSocket(link: BluetoothSocket?): Exception? =
+        try {
+            link?.close()
+            null
+        } catch (e: Exception) {
+            e
+        }
 
     fun close() {
-        closed = true
+        synchronized(lifecycle) {
+            if (closed) return
+            closed = true
+            watchdog.execute { closeSocket(socket.getAndSet(null)) }
+            watchdog.shutdown()
+        }
         channel.setMethodCallHandler(null)
         permissionResult?.error("closed", "Printer transport closed.", null)
         permissionResult = null
         pendingAction = null
-        watchdog.execute { closeSocket(socket.getAndSet(null)) }
-        worker.shutdown()
-        watchdog.shutdown()
+        worker.shutdownNow()
     }
 
-    private class PrinterError(val code: String, override val message: String) : IOException(message)
+    private class PrinterError(
+        val code: String,
+        override val message: String,
+        val events: List<String> = emptyList()
+    ) : IOException(message)
     private class PrinterTimeout : IOException()
 }

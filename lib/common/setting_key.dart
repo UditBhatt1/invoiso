@@ -3,6 +3,7 @@ enum SettingKey {
   invoicePrefix,
   additionalInfo,
   thankYouNote,
+  thermalFooter,
   currency,
   upiId, // kept for backward-compat read only
   showUpiQr,
@@ -147,6 +148,8 @@ extension SettingKeyExtension on SettingKey {
         return 'additional_info';
       case SettingKey.thankYouNote:
         return 'thank_you_note';
+      case SettingKey.thermalFooter:
+        return 'thermal_receipt_footer';
       case SettingKey.currency:
         return 'currency';
       case SettingKey.upiId:

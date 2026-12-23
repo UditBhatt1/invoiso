@@ -2488,12 +2488,12 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
             children: [
               const Icon(Icons.add_box, color: Colors.deepPurple),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceCustomItemTitle,
-                  style: const TextStyle(fontSize: AppFontSize.xlarge)),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceCustomItemTitle,
+                  style: const TextStyle(fontSize: AppFontSize.xlarge))),
             ],
           ),
           content: SizedBox(
-            width: MediaQuery.of(context).size.width * 0.3,
+            width: 480,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -2971,12 +2971,13 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+          scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             const Icon(Icons.error_outline, color: Colors.red),
             const SizedBox(width: 12),
-            Text(AppLocalizations.of(context)!.createInvoicePhoneAlreadyInUseTitle),
+            Expanded(child: Text(AppLocalizations.of(context)!.createInvoicePhoneAlreadyInUseTitle)),
           ],
         ),
         content: Text(
@@ -3030,13 +3031,14 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
       final choice = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
               const Icon(Icons.phone_forwarded, color: Colors.orange),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoicePhoneChangedTitle),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoicePhoneChangedTitle)),
             ],
           ),
           content: Text(
@@ -3115,13 +3117,14 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
       final choice = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
               const Icon(Icons.person_search, color: Colors.orange),
               const SizedBox(width: 12),
-              Text(AppLocalizations.of(context)!.createInvoiceCustomerAlreadyExistsTitle),
+              Expanded(child: Text(AppLocalizations.of(context)!.createInvoiceCustomerAlreadyExistsTitle)),
             ],
           ),
           content: Text(

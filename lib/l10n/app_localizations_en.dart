@@ -7648,4 +7648,68 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get userMgmtNewRecoveryCodeConfirm => 'Make new code';
+
+  @override
+  String get printerRetryBluetooth => 'Retry Bluetooth';
+
+  @override
+  String get printerUseSystem => 'Use System Printing';
+
+  @override
+  String get printerOpenBluetoothSettings => 'Bluetooth settings';
+
+  @override
+  String get printerBluetoothFailedTitle => 'Bluetooth printing unavailable';
+
+  @override
+  String get printerUncertainTitle => 'Check the printer before continuing';
+
+  @override
+  String get printerUncertainMessage =>
+      'The receipt may have printed partially or completely. Check the printer before choosing to print it again.';
+
+  @override
+  String get printerBluetoothOffMessage =>
+      'Bluetooth is turned off. Enable Bluetooth and try again.';
+
+  @override
+  String get printerNotSelectedMessage =>
+      'No printer selected. Configure a printer in Invoiso’s Printer settings.';
+
+  @override
+  String get printerUnpairedMessage =>
+      'The selected printer is no longer paired. Pair it in Android Bluetooth settings.';
+
+  @override
+  String get printerPermissionMessage =>
+      'Bluetooth permission is required. Allow Nearby devices for Invoiso in Android settings.';
+
+  @override
+  String get printerConnectMessage =>
+      'Could not connect to your printer. Make sure it is switched on and nearby.';
+
+  @override
+  String get printerBusyMessage =>
+      'A printer operation is already in progress.';
+
+  @override
+  String get printerPrepareMessage =>
+      'Could not prepare the receipt. Try again or use system printing.';
+
+  @override
+  String get printerSystemFailedMessage => 'Could not open system printing.';
+
+  @override
+  String get printerBluetoothSettingsFailed =>
+      'Could not open Android Bluetooth settings.';
+
+  @override
+  String get printerTransferCompleteMessage =>
+      'Bluetooth transfer finished. Check the printer for output.';
+
+  @override
+  String get printerPdfActions => 'PDF actions';
+
+  @override
+  String get printerPrintPdfViaAndroid => 'Print PDF via Android';
 }

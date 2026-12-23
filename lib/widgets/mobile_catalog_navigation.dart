@@ -13,6 +13,33 @@ typedef CatalogCategory = ({
   Color accent
 });
 
+class CatalogOverviewHeader extends StatelessWidget {
+  const CatalogOverviewHeader({
+    super.key,
+    required this.title,
+    required this.menu,
+    required this.primaryAction,
+  });
+
+  final Widget title;
+  final Widget menu;
+  final Widget primaryAction;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          title,
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: primaryAction),
+            const SizedBox(width: 8),
+            SizedBox.square(dimension: 48, child: menu),
+          ]),
+        ],
+      );
+}
+
 class CatalogSummaryGrid extends StatelessWidget {
   const CatalogSummaryGrid({
     super.key,
@@ -31,7 +58,9 @@ class CatalogSummaryGrid extends StatelessWidget {
     return LayoutBuilder(builder: (context, constraints) {
       const gap = 8.0;
       const padding = 12.0;
-      final columns = constraints.maxWidth < 240 ? 1 : 2;
+      final labelWidth = MediaQuery.textScalerOf(context).scale(110);
+      final columns =
+          constraints.maxWidth < 2 * (labelWidth + 2 * padding) + gap ? 1 : 2;
       final width = (constraints.maxWidth - (columns - 1) * gap) / columns;
       double maxTextHeight(TextStyle style, Iterable<String> values) {
         var height = 0.0;

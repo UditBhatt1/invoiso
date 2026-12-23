@@ -760,9 +760,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 10),
-                                  Text('Remember username',
+                                  Flexible(child: Text('Remember username',
                                       style: TextStyle(
-                                          fontSize: 14, color: muted)),
+                                          fontSize: 14, color: muted))),
                                 ],
                               ),
                             ),

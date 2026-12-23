@@ -26,12 +26,12 @@ class CompanyInfo {
   factory CompanyInfo.fromMap(Map<String, dynamic> map) {
     return CompanyInfo(
       id: map['id'],
-      name: map['name'],
-      address: map['address'],
-      phone: map['phone'],
-      email: map['email'],
-      website: map['website'],
-      gstin: map['gstin'],
+      name: map['name'] ?? '',
+      address: map['address'] ?? '',
+      phone: map['phone'] ?? '',
+      email: map['email'] ?? '',
+      website: map['website'] ?? '',
+      gstin: map['gstin'] ?? '',
       panNumber: map['pan_number'] ?? '',
       fssaiCode: map['fssai_code'] ?? '',
       country: map['country'] ?? 'India',
@@ -52,4 +52,32 @@ class CompanyInfo {
       'country': country,
     };
   }
+}
+
+/// Hides the legacy starter profile fields at render time without changing
+/// the saved profile. Other values, including partially completed profiles,
+/// stay available to the template and its visibility settings.
+CompanyInfo? companyForPrinting(CompanyInfo? company) {
+  if (company == null) return null;
+  String field(String value, [Set<String> placeholders = const {}]) {
+    final trimmed = value.trim();
+    return placeholders
+            .contains(trimmed.toLowerCase().replaceAll(RegExp(r'\s+'), ' '))
+        ? ''
+        : trimmed;
+  }
+
+  return CompanyInfo(
+    id: company.id,
+    name: field(company.name, {'your company name', 'your company'}),
+    address:
+        field(company.address, {'123 street city, state 12345', 'your city'}),
+    phone: field(company.phone, {'9876543210', '123-456-7890'}),
+    email: field(company.email, {'info@yourcompany.com'}),
+    website: field(company.website, {'www.yourcompany.com'}),
+    gstin: field(company.gstin),
+    panNumber: field(company.panNumber),
+    fssaiCode: field(company.fssaiCode),
+    country: company.country.trim(),
+  );
 }

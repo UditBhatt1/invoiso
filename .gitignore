@@ -51,6 +51,7 @@ keystore.properties
 *.pfx
 
 *.md
+!/docs/android-thermal-printing.md
 *.zsync
 *.disabled
 *.AppImage

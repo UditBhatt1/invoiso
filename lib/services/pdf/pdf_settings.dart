@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:invoiso/common/common.dart';
+import 'package:invoiso/common/constants.dart' show DefaultValues;
 import 'package:invoiso/models/company_info.dart';
 import 'package:invoiso/models/customer_field_settings.dart';
 
@@ -77,6 +78,9 @@ class PdfGenerationSettings {
   final double logoSizePx;
   final Uint8List? logoBytes;
   final String thankYouNote;
+  final String? thermalFooterOverride;
+  String get thermalFooter =>
+      resolveThermalFooter(thermalFooterOverride, thankYouNote);
   final String datePattern;
   final bool showFooterBranding;
   final PdfColor? themeColor;
@@ -154,6 +158,7 @@ class PdfGenerationSettings {
     required this.logoSizePx,
     required this.logoBytes,
     required this.thankYouNote,
+    this.thermalFooterOverride,
     required this.datePattern,
     required this.showFooterBranding,
     required this.themeColor,
@@ -273,4 +278,9 @@ class PdfPageMargins {
 
   @override
   int get hashCode => Object.hash(preset, letterheadTopMm);
+}
+
+String resolveThermalFooter(String? override, String? legacyNote) {
+  final legacy = legacyNote?.trim() ?? '';
+  return override?.trim() ?? (legacy.isEmpty ? DefaultValues.thermalFooter : legacy);
 }

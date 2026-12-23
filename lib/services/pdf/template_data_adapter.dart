@@ -1,3 +1,4 @@
+import 'package:invoiso/models/company_info.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/common/gst_utils.dart';
 import 'package:invoiso/models/invoice.dart';
@@ -24,7 +25,7 @@ Map<String, dynamic> buildTemplateData(
   bool showCgstSgst = false,
   bool showIgst = false,
 }) {
-  final company = s.company;
+  final company = companyForPrinting(s.company);
   String show(bool on, String? value) => on ? (value ?? '') : '';
   String customField(List<String> labels) {
     for (final field in invoice.customFields) {

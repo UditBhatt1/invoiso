@@ -51,7 +51,7 @@ class OnboardingStepCompany extends ConsumerWidget {
           size: 36, color: primaryColor);
     }
 
-    return SingleChildScrollView(
+    return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -61,31 +61,36 @@ class OnboardingStepCompany extends ConsumerWidget {
           Text(l10n.commonTheme,
               style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
-          SegmentedButton<ThemeMode>(
-            segments: [
-              ButtonSegment(
-                  value: ThemeMode.light,
-                  icon: const Icon(Icons.light_mode_outlined),
-                  label: Text(l10n.themeLight)),
-              ButtonSegment(
-                  value: ThemeMode.dark,
-                  icon: const Icon(Icons.dark_mode_outlined),
-                  label: Text(l10n.themeDark)),
-              ButtonSegment(
-                  value: ThemeMode.system,
-                  icon: const Icon(Icons.brightness_auto_outlined),
-                  label: Text(l10n.themeSystem)),
-            ],
-            selected: {ref.watch(themeModeProvider)},
-            showSelectedIcon: false,
-            onSelectionChanged: (selection) {
-              final mode = selection.first;
-              ref.read(themeModeProvider.notifier).state = mode;
-              ref
-                  .read(settingsRepositoryProvider)
-                  .setThemeMode(themeModeToKey(mode));
-            },
-          ),
+          LayoutBuilder(
+              builder: (context, constraints) => SegmentedButton<ThemeMode>(
+                    direction: constraints.maxWidth <
+                            MediaQuery.textScalerOf(context).scale(420)
+                        ? Axis.vertical
+                        : Axis.horizontal,
+                    segments: [
+                      ButtonSegment(
+                          value: ThemeMode.light,
+                          icon: const Icon(Icons.light_mode_outlined),
+                          label: Text(l10n.themeLight)),
+                      ButtonSegment(
+                          value: ThemeMode.dark,
+                          icon: const Icon(Icons.dark_mode_outlined),
+                          label: Text(l10n.themeDark)),
+                      ButtonSegment(
+                          value: ThemeMode.system,
+                          icon: const Icon(Icons.brightness_auto_outlined),
+                          label: Text(l10n.themeSystem)),
+                    ],
+                    selected: {ref.watch(themeModeProvider)},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (selection) {
+                      final mode = selection.first;
+                      ref.read(themeModeProvider.notifier).state = mode;
+                      ref
+                          .read(settingsRepositoryProvider)
+                          .setThemeMode(themeModeToKey(mode));
+                    },
+                  )),
           const SizedBox(height: 24),
           Center(
             child: GestureDetector(

@@ -639,8 +639,8 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
             ),
           ],
           const SizedBox(height: 4),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(l10n.companyInfoShowOnPdfLabel,
                   style: TextStyle(

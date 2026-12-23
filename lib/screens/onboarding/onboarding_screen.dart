@@ -40,7 +40,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   // than this (mobile just fills the available width as before).
   static const _maxContentWidth = 640.0;
 
-  final _pageController = PageController();
   int _currentStep = 0;
   bool _isBusy = false;
 
@@ -111,7 +110,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   @override
   void dispose() {
-    _pageController.dispose();
     _nameController.dispose();
     _startingNumberController.dispose();
     _taxRateController.dispose();
@@ -131,7 +129,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
     final decodedImage = img.decodeImage(bytes);
     if (decodedImage == null) return;
-    if (decodedImage.width > 1080 || decodedImage.height > 1080) return;
+    if (!mounted || decodedImage.width > 1080 || decodedImage.height > 1080) {
+      return;
+    }
 
     setState(() {
       _logoFile = file;
@@ -163,9 +163,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     ]);
     // Keep the registry label in sync, as Company Info does — it's what the
     // company pickers show while this company isn't the active one.
-    final activeCompanyId = await BackendServices.companyRegistry.getActiveCompanyId();
+    final activeCompanyId =
+        await BackendServices.companyRegistry.getActiveCompanyId();
     if (activeCompanyId != null) {
-      await BackendServices.companyRegistry.renameCompany(activeCompanyId, newInfo.name);
+      await BackendServices.companyRegistry
+          .renameCompany(activeCompanyId, newInfo.name);
     }
     _existingCompanyInfo = newInfo;
   }
@@ -190,8 +192,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               .toString()),
       settingsRepo.setSetting(
           SettingKey.invoiceLeadingZeros, _leadingZeros.toString()),
-      settingsRepo.setSetting(
-          SettingKey.defaultTaxRate, AppFormatters.formatTaxRate(taxRate.clamp(0, 100))),
+      settingsRepo.setSetting(SettingKey.defaultTaxRate,
+          AppFormatters.formatTaxRate(taxRate.clamp(0, 100))),
     ]);
   }
 
@@ -211,13 +213,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     ]);
   }
 
-  Future<void> _goToPage(int index) async {
-    await _pageController.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
-    if (mounted) setState(() => _currentStep = index);
+  void _goToPage(int index) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _currentStep = index);
   }
 
   Future<void> _handleNext() async {
@@ -235,15 +233,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           await _saveAppearanceStep();
       }
       if (!mounted) return;
-      await _goToPage(_currentStep + 1);
+      _goToPage(_currentStep + 1);
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
   }
 
-  Future<void> _handleSkip() => _goToPage(_currentStep + 1);
+  void _handleSkip() => _goToPage(_currentStep + 1);
 
-  Future<void> _handleBack() => _goToPage(_currentStep - 1);
+  void _handleBack() => _goToPage(_currentStep - 1);
 
   Future<void> _finish() async {
     if (_isBusy) return;
@@ -284,199 +282,153 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     };
   }
 
+  Widget _stepBody() => switch (_currentStep) {
+        0 => OnboardingStepCompany(
+            nameController: _nameController,
+            selectedCountry: _selectedCountry,
+            onCountryChanged: (country) =>
+                setState(() => _selectedCountry = country),
+            logoFile: _logoFile,
+            base64Logo: _base64Logo,
+            onPickLogo: _pickLogo,
+          ),
+        1 => OnboardingStepInvoice(
+            selectedCurrencyCode: _selectedCurrencyCode,
+            onCurrencyChanged: (currency) =>
+                setState(() => _selectedCurrencyCode = currency),
+            selectedDateFormat: _selectedDateFormat,
+            onDateFormatChanged: (format) =>
+                setState(() => _selectedDateFormat = format),
+            startingNumberController: _startingNumberController,
+            leadingZeros: _leadingZeros,
+            onLeadingZerosChanged: (value) =>
+                setState(() => _leadingZeros = value),
+            taxRateController: _taxRateController,
+          ),
+        2 => OnboardingStepPurchaseBills(
+            enabled: _enablePurchaseBillsAndSuppliers,
+            onChanged: (value) =>
+                setState(() => _enablePurchaseBillsAndSuppliers = value),
+          ),
+        3 => OnboardingStepAppearance(
+            pageSize: _pageSize,
+            template: _template,
+            onPageSizeChanged: (size) => setState(() {
+              _pageSize = size;
+              _template = effectiveInvoiceTemplateForPageSize(_template, size);
+            }),
+            onTemplateChanged: (template) =>
+                setState(() => _template = template),
+          ),
+        _ => const OnboardingStepDone(),
+      };
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final primaryColor = Theme.of(context).primaryColor;
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Scaffold(
-      // A dimmed backdrop distinct from the card's own surface color, so the
-      // wizard reads as a floating panel instead of blending into the page —
-      // matters most on wide desktop/tablet windows where the card no longer
-      // fills the screen.
-      backgroundColor: isDark
-          ? Colors.black
-          : Theme.of(context).colorScheme.surfaceContainer,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: _maxContentWidth),
-              child: Container(
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final last = _currentStep == _stepCount - 1;
+    final header = _headerFor(l10n, _currentStep);
+    final content = [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            for (var index = 0; index < _stepCount; index++)
+              Container(
+                width: index == _currentStep ? 28 : 6,
+                height: 6,
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color:
-                          Colors.black.withValues(alpha: isDark ? 0.4 : 0.12),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(
-                          top: 8, bottom: 8, left: 16, right: 8),
-                      child: SizedBox(
-                        height: 44,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                for (var i = 0; i < _stepCount; i++)
-                                  AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
-                                    margin: const EdgeInsets.symmetric(
-                                        horizontal: 4),
-                                    height: 6,
-                                    width: i == _currentStep ? 28 : 6,
-                                    decoration: BoxDecoration(
-                                      color: i <= _currentStep
-                                          ? primaryColor
-                                          : Theme.of(context)
-                                              .colorScheme
-                                              .outlineVariant,
-                                      borderRadius: BorderRadius.circular(3),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            if (_currentStep < 4)
-                              Positioned(
-                                right: 0,
-                                child: TextButton(
-                                  onPressed: _isBusy ? null : _handleSkip,
-                                  child: Text(l10n.actionSkip),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_currentStep < 4) ...[
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 24, vertical: 20),
-                        color: primaryColor.withValues(alpha: 0.08),
-                        child: Builder(builder: (context) {
-                          final header = _headerFor(l10n, _currentStep);
-                          return Row(
-                            children: [
-                              Icon(header.icon, size: 32, color: primaryColor),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(header.title,
-                                        style: const TextStyle(
-                                            fontSize: 20,
-                                            fontWeight: FontWeight.bold)),
-                                    Text(header.subtitle,
-                                        style: TextStyle(
-                                            fontSize: 13,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant)),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          );
-                        }),
-                      ),
-                    ],
-                    Expanded(
-                      child: PageView(
-                        controller: _pageController,
-                        physics: const NeverScrollableScrollPhysics(),
-                        children: [
-                          OnboardingStepCompany(
-                            nameController: _nameController,
-                            selectedCountry: _selectedCountry,
-                            onCountryChanged: (c) =>
-                                setState(() => _selectedCountry = c),
-                            logoFile: _logoFile,
-                            base64Logo: _base64Logo,
-                            onPickLogo: _pickLogo,
-                          ),
-                          OnboardingStepInvoice(
-                            selectedCurrencyCode: _selectedCurrencyCode,
-                            onCurrencyChanged: (c) =>
-                                setState(() => _selectedCurrencyCode = c),
-                            selectedDateFormat: _selectedDateFormat,
-                            onDateFormatChanged: (f) =>
-                                setState(() => _selectedDateFormat = f),
-                            startingNumberController: _startingNumberController,
-                            leadingZeros: _leadingZeros,
-                            onLeadingZerosChanged: (v) =>
-                                setState(() => _leadingZeros = v),
-                            taxRateController: _taxRateController,
-                          ),
-                          OnboardingStepPurchaseBills(
-                            enabled: _enablePurchaseBillsAndSuppliers,
-                            onChanged: (v) => setState(
-                                () => _enablePurchaseBillsAndSuppliers = v),
-                          ),
-                          OnboardingStepAppearance(
-                            pageSize: _pageSize,
-                            template: _template,
-                            onPageSizeChanged: (size) => setState(() {
-                              _pageSize = size;
-                              _template = effectiveInvoiceTemplateForPageSize(
-                                  _template, size);
-                            }),
-                            onTemplateChanged: (t) =>
-                                setState(() => _template = t),
-                          ),
-                          const OnboardingStepDone(),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Row(
-                        children: [
-                          if (_currentStep > 0)
-                            TextButton.icon(
-                              onPressed: _isBusy ? null : _handleBack,
-                              icon: const Icon(Icons.arrow_back_rounded),
-                              label: Text(l10n.actionBack),
-                            ),
-                          const Spacer(),
-                          FilledButton.icon(
-                            onPressed: _isBusy
-                                ? null
-                                : (_currentStep < 4 ? _handleNext : _finish),
-                            icon: _isBusy
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2))
-                                : Icon(_currentStep < 4
-                                    ? Icons.arrow_forward_rounded
-                                    : Icons.rocket_launch_rounded),
-                            label: Text(_currentStep < 4
-                                ? l10n.actionNext
-                                : l10n.actionGetStarted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  color: index <= _currentStep
+                      ? primary
+                      : theme.colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(3),
                 ),
               ),
+          ],
+        ),
+      ),
+      if (!last)
+        ColoredBox(
+          color: primary.withValues(alpha: 0.08),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(header.icon, size: 28, color: primary),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(header.title, style: theme.textTheme.titleLarge),
+                    Text(header.subtitle, style: theme.textTheme.bodyMedium),
+                  ],
+                )),
+              ],
+            ),
+          ),
+        ),
+      _stepBody(),
+    ];
+    final actions = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          if (_currentStep > 0)
+            TextButton(
+                onPressed: _isBusy ? null : _handleBack,
+                child: Text(l10n.actionBack)),
+          if (!last)
+            TextButton(
+                onPressed: _isBusy ? null : _handleSkip,
+                child: Text(l10n.actionSkip)),
+          FilledButton.icon(
+            onPressed: _isBusy ? null : (last ? _finish : _handleNext),
+            icon: _isBusy
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(last
+                    ? Icons.rocket_launch_rounded
+                    : Icons.arrow_forward_rounded),
+            label: Text(last ? l10n.actionGetStarted : l10n.actionNext),
+          ),
+        ],
+      ),
+    );
+    return Scaffold(
+      backgroundColor: theme.colorScheme.surfaceContainer,
+      body: SafeArea(
+        minimum: const EdgeInsets.all(8),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+            child: Material(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: LayoutBuilder(builder: (context, constraints) {
+                final short = constraints.maxHeight <
+                    MediaQuery.textScalerOf(context).scale(135);
+                final scroll = ListView(
+                  key: ValueKey(_currentStep),
+                  padding: EdgeInsets.zero,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  children: [...content, if (short) actions],
+                );
+                return short
+                    ? scroll
+                    : Column(children: [Expanded(child: scroll), actions]);
+              }),
             ),
           ),
         ),

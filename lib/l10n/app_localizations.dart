@@ -13033,6 +13033,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Make new code'**
   String get userMgmtNewRecoveryCodeConfirm;
+
+  /// No description provided for @printerRetryBluetooth.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry Bluetooth'**
+  String get printerRetryBluetooth;
+
+  /// No description provided for @printerUseSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Use System Printing'**
+  String get printerUseSystem;
+
+  /// No description provided for @printerOpenBluetoothSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth settings'**
+  String get printerOpenBluetoothSettings;
+
+  /// No description provided for @printerBluetoothFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth printing unavailable'**
+  String get printerBluetoothFailedTitle;
+
+  /// No description provided for @printerUncertainTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the printer before continuing'**
+  String get printerUncertainTitle;
+
+  /// No description provided for @printerUncertainMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The receipt may have printed partially or completely. Check the printer before choosing to print it again.'**
+  String get printerUncertainMessage;
+
+  /// No description provided for @printerBluetoothOffMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth is turned off. Enable Bluetooth and try again.'**
+  String get printerBluetoothOffMessage;
+
+  /// No description provided for @printerNotSelectedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'No printer selected. Configure a printer in Invoiso’s Printer settings.'**
+  String get printerNotSelectedMessage;
+
+  /// No description provided for @printerUnpairedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The selected printer is no longer paired. Pair it in Android Bluetooth settings.'**
+  String get printerUnpairedMessage;
+
+  /// No description provided for @printerPermissionMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth permission is required. Allow Nearby devices for Invoiso in Android settings.'**
+  String get printerPermissionMessage;
+
+  /// No description provided for @printerConnectMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not connect to your printer. Make sure it is switched on and nearby.'**
+  String get printerConnectMessage;
+
+  /// No description provided for @printerBusyMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'A printer operation is already in progress.'**
+  String get printerBusyMessage;
+
+  /// No description provided for @printerPrepareMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not prepare the receipt. Try again or use system printing.'**
+  String get printerPrepareMessage;
+
+  /// No description provided for @printerSystemFailedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open system printing.'**
+  String get printerSystemFailedMessage;
+
+  /// No description provided for @printerBluetoothSettingsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open Android Bluetooth settings.'**
+  String get printerBluetoothSettingsFailed;
+
+  /// No description provided for @printerTransferCompleteMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth transfer finished. Check the printer for output.'**
+  String get printerTransferCompleteMessage;
+
+  /// No description provided for @printerPdfActions.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF actions'**
+  String get printerPdfActions;
+
+  /// No description provided for @printerPrintPdfViaAndroid.
+  ///
+  /// In en, this message translates to:
+  /// **'Print PDF via Android'**
+  String get printerPrintPdfViaAndroid;
 }
 
 class _AppLocalizationsDelegate
