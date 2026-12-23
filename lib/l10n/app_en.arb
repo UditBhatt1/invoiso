@@ -2017,6 +2017,8 @@
       }
     }
   },
+  "settingsNavAccountLabel": "Account",
+  "userMgmtChangeUsernameTitle": "Change Username",
   "userMgmtCurrentPasswordLabel": "Current Password",
   "userMgmtCurrentPasswordRequiredMessage": "Current password is required",
   "userMgmtNewPasswordLabel": "New Password",

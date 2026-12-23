@@ -50,6 +50,15 @@ class SqliteAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<UsernameChangeResult> changeUsername({
+    required String userId,
+    required String newUsername,
+    required String currentPassword,
+  }) => UserService.changeUsername(
+    userId: userId, newUsername: newUsername, currentPassword: currentPassword,
+  );
+
+  @override
   Future<bool> userExists(String userId) {
     return UserService.userExists(userId);
   }

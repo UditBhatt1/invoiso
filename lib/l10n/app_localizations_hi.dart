@@ -3295,6 +3295,12 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get settingsNavAccountLabel => 'Account';
+
+  @override
+  String get userMgmtChangeUsernameTitle => 'Change Username';
+
+  @override
   String get userMgmtCurrentPasswordLabel => 'वर्तमान पासवर्ड';
 
   @override

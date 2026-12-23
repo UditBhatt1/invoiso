@@ -1,3 +1,5 @@
+enum UsernameChangeResult { changed, invalidUsername, incorrectPassword, taken }
+
 class User {
   final String id;
   final String username;

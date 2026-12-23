@@ -7,6 +7,11 @@ abstract class AuthRepository {
   Future<User?> getUserById(String id);
   Future<void> insertUser(User user);
   Future<void> updateUser(User user);
+  Future<UsernameChangeResult> changeUsername({
+    required String userId,
+    required String newUsername,
+    required String currentPassword,
+  });
   Future<void> updatePassword(String id, String newPassword);
   Future<void> markPasswordChanged(String id);
   Future<bool> userExists(String userId);

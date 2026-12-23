@@ -3171,6 +3171,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get settingsNavAccountLabel => 'Account';
+
+  @override
+  String get userMgmtChangeUsernameTitle => 'Change Username';
+
+  @override
   String get userMgmtCurrentPasswordLabel => '当前密码';
 
   @override

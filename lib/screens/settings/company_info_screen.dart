@@ -895,8 +895,8 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
                         Icon(Icons.category_outlined,
                             color: Theme.of(context).primaryColor),
                         const SizedBox(width: 12),
-                        Text(l10n.companyInfoBusinessTypeTitle,
-                            style: const TextStyle(fontSize: 16)),
+                        Expanded(child: Text(l10n.companyInfoBusinessTypeTitle,
+                            style: const TextStyle(fontSize: 16))),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -909,24 +909,24 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
                     ),
                     const SizedBox(height: 12),
                     SegmentedButton<BusinessType>(
-                      direction: compact ? Axis.vertical : Axis.horizontal,
+                      expandedInsets: EdgeInsets.zero,
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                      ),
                       segments: [
                         ButtonSegment(
                           value: BusinessType.product,
-                          label: Text(l10n.labelProduct),
-                          icon:
-                              const Icon(Icons.inventory_2_outlined, size: 16),
+                          label: Text(l10n.labelProduct, textAlign: TextAlign.center),
                         ),
                         ButtonSegment(
                           value: BusinessType.service,
-                          label: Text(l10n.labelService),
-                          icon: const Icon(Icons.design_services_outlined,
-                              size: 16),
+                          label: Text(l10n.labelService, textAlign: TextAlign.center),
                         ),
                         ButtonSegment(
                           value: BusinessType.both,
-                          label: Text(l10n.labelBoth),
-                          icon: const Icon(Icons.all_inclusive, size: 16),
+                          label: Text(l10n.labelBoth, textAlign: TextAlign.center),
                         ),
                       ],
                       selected: {_businessType},

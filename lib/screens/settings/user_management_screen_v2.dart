@@ -1,3 +1,4 @@
+import 'package:invoiso/screens/settings/account_settings_screen.dart';
 import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,10 @@ import 'package:invoiso/utils/password_utils.dart';
 
 class UserManagementScreenV2 extends ConsumerStatefulWidget {
   final User currentUser;
-  const UserManagementScreenV2({super.key, required this.currentUser});
+  final VoidCallback? onUsernameChanged;
+  const UserManagementScreenV2({
+    super.key, required this.currentUser, this.onUsernameChanged,
+  });
 
   @override
   ConsumerState<UserManagementScreenV2> createState() => _UserManagementScreenV2State();
@@ -660,9 +664,20 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
     });
   }
 
+  Future<void> _changeOwnUsername(User user) async {
+    final username = await showChangeUsernameDialog(context, user);
+    if (!mounted || username == null) return;
+    widget.onUsernameChanged?.call();
+    await _loadUsers();
+  }
+
   void _editUserV2(User user) {
+    if (user.id == widget.currentUser.id) {
+      _changeOwnUsername(user);
+      return;
+    }
     _usernameController.text = user.username;
-    _passwordController.text = user.password;
+    _passwordController.clear();
     _userTypeController.text = user.userType;
     setState(() {
       _editingUserId = user.id;
@@ -1646,26 +1661,6 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                 ],
               ),
               const SizedBox(height: 20),
-              Form(
-                key: _formKey,
-                child: TextFormField(
-                  controller: _usernameController,
-                  decoration: InputDecoration(
-                    labelText: l10n.userMgmtUsernameRequiredLabel,
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return l10n.userMgmtUsernameRequiredMessage;
-                    }
-                    if (value.trim().length < 3) {
-                      return l10n.userMgmtUsernameMinLengthMessage;
-                    }
-                    return null;
-                  },
-                ),
-              ),
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -1680,15 +1675,9 @@ class _UserManagementScreenV2State extends ConsumerState<UserManagementScreenV2>
                   const SizedBox(width: 12),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: _isLoading ? null : _saveUser,
-                      icon: _isLoading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white))
-                          : const Icon(Icons.check, size: 18),
-                      label: Text(l10n.actionSave),
+                      onPressed: _isLoading ? null : () => _changeOwnUsername(user),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: Text(l10n.userMgmtChangeUsernameTitle),
                     ),
                   ),
                 ],

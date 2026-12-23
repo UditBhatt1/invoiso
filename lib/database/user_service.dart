@@ -101,6 +101,35 @@ class UserService {
     });
   }
 
+  static Future<UsernameChangeResult> changeUsername({
+    required String userId,
+    required String newUsername,
+    required String currentPassword,
+  }) async {
+    final username = newUsername.trim();
+    if (username.length < 3) return UsernameChangeResult.invalidUsername;
+    final db = await dbHelper.database;
+    return db.transaction((txn) async {
+      final rows = await txn.query('users', where: 'id = ?', whereArgs: [userId]);
+      if (rows.isEmpty) return UsernameChangeResult.incorrectPassword;
+      final user = User.fromMap(rows.single);
+      if (!PasswordUtils.verify(currentPassword, user.password, user.salt)) {
+        return UsernameChangeResult.incorrectPassword;
+      }
+      if (username == user.username) return UsernameChangeResult.changed;
+
+      final existing = await txn.query(
+        'users', columns: ['id'], where: 'username = ?', whereArgs: [username], limit: 1,
+      );
+      if (existing.isNotEmpty) return UsernameChangeResult.taken;
+
+      await txn.update('users', {'username': username},
+          where: 'id = ?', whereArgs: [userId]);
+      await _reviseSession(txn, userId);
+      return UsernameChangeResult.changed;
+    });
+  }
+
   static Future<void> updatePassword(String id, String newPassword) async {
     final db = await dbHelper.database;
     final salt = PasswordUtils.generateSalt();

@@ -342,8 +342,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }
 
   Future<void> _refreshUser() async {
-    final cfg = ref.watch(appEditionConfigProvider);
-    if (cfg.isCloud || !mounted) return;
+    if (!mounted || ref.read(appEditionConfigProvider).isCloud) return;
     final fresh =
         await ref.read(authRepositoryProvider).getUserById(_currentUser.id);
     if (fresh != null && mounted) {
@@ -437,6 +436,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       case 8:
         return SettingsScreen(
           currentUser: _currentUser,
+          onUsernameChanged: _refreshUser,
           openAccessibilityToken: _accessibilityJumpToken,
           onOpenMarketplace: () => _selectTab(14),
         );

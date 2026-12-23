@@ -3308,6 +3308,12 @@ class AppLocalizationsNe extends AppLocalizations {
   }
 
   @override
+  String get settingsNavAccountLabel => 'Account';
+
+  @override
+  String get userMgmtChangeUsernameTitle => 'Change Username';
+
+  @override
   String get userMgmtCurrentPasswordLabel => 'हालको पासवर्ड';
 
   @override

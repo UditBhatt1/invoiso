@@ -5478,6 +5478,18 @@ abstract class AppLocalizations {
   /// **'User: {username}'**
   String userMgmtUserColonLabel(String username);
 
+  /// No description provided for @settingsNavAccountLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Account'**
+  String get settingsNavAccountLabel;
+
+  /// No description provided for @userMgmtChangeUsernameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Change Username'**
+  String get userMgmtChangeUsernameTitle;
+
   /// No description provided for @userMgmtCurrentPasswordLabel.
   ///
   /// In en, this message translates to:

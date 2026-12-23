@@ -24,6 +24,7 @@ import 'package:invoiso/screens/settings/company_management_screen.dart';
 import 'package:invoiso/screens/settings/customization_screen.dart';
 // import 'package:invoiso/screens/settings/user_management_screen.dart';
 import 'package:invoiso/screens/settings/user_management_screen_v2.dart';
+import 'package:invoiso/screens/settings/account_settings_screen.dart';
 import 'package:invoiso/models/user.dart';
 import 'package:invoiso/services/update_service.dart';
 
@@ -34,8 +35,9 @@ class SettingsScreen extends ConsumerStatefulWidget {
   final Object? openAccessibilityToken;
   // Opens the main-menu Marketplace ("Get more templates" in PDF Settings).
   final VoidCallback? onOpenMarketplace;
+  final VoidCallback? onUsernameChanged;
   const SettingsScreen(
-      {super.key, required this.currentUser, this.openAccessibilityToken, this.onOpenMarketplace});
+      {super.key, required this.currentUser, this.openAccessibilityToken, this.onOpenMarketplace, this.onUsernameChanged});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -60,6 +62,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static const _idLicences = 12;
   static const _idColumnLabels = 13;
   static const _idPrinter = 14;
+  static const _idAccount = 15;
 
   int _selectedIndex = 0;
   int? _highlightCustomIndex;
@@ -80,8 +83,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.initState();
     // Company Info is the default landing tab; Companies (rail position 0)
     // is opened explicitly, not landed on by default.
-    _selectedIndex =
-        _railOrder(ref.read(appEditionConfigProvider)).indexOf(_idCompanyInfo);
+    final order = _railOrder(ref.read(appEditionConfigProvider));
+    _selectedIndex = widget.currentUser.isAdmin() ? order.indexOf(_idCompanyInfo) : 0;
     if (ref.read(appEditionConfigProvider).enableUpdateCheck) {
       _loadCachedUpdateInfo();
     }
@@ -91,6 +94,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentUser.isAdmin() != widget.currentUser.isAdmin()) {
+      final order = _railOrder(ref.read(appEditionConfigProvider));
+      _selectedIndex = widget.currentUser.isAdmin() ? order.indexOf(_idCompanyInfo) : 0;
+    }
     if (widget.openAccessibilityToken != oldWidget.openAccessibilityToken) {
       setState(_maybeJumpToAccessibility);
     }
@@ -101,6 +108,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // _selectedIndex can be mapped back to a canonical content id (and vice
   // versa) with no hand-derived offset arithmetic to keep in sync.
   List<int> _railOrder(AppEditionConfig cfg) {
+    if (!widget.currentUser.isAdmin()) {
+      return [if (!cfg.isCloud) _idAccount, _idSoftwareInfo];
+    }
     final hasExtraTab = cfg.extraSettingsTab != null;
     return [
       _idCompanies,
@@ -117,6 +127,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _idCustomize,
       _idAccessibility,
       _idLicences,
+      if (!cfg.isCloud) _idAccount,
       _idSoftwareInfo,
     ];
   }
@@ -130,7 +141,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
     _handledAccessibilityToken = widget.openAccessibilityToken;
     final cfg = ref.read(appEditionConfigProvider);
-    _selectedIndex = _railOrder(cfg).indexOf(_idAccessibility);
+    final index = _railOrder(cfg).indexOf(_idAccessibility);
+    if (index >= 0) _selectedIndex = index;
   }
 
   Future<void> _loadCachedUpdateInfo() async {
@@ -218,6 +230,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       case _idUsers:
         return UserManagementScreenV2(
           currentUser: widget.currentUser,
+          onUsernameChanged: widget.onUsernameChanged,
+        );
+      case _idAccount:
+        return AccountSettingsScreen(
+          user: widget.currentUser,
+          onUsernameChanged: widget.onUsernameChanged,
         );
       case _idExtra:
         return cfg.extraSettingsTab!(context);
@@ -273,72 +291,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final cfg = ref.watch(appEditionConfigProvider);
-    if (!widget.currentUser.isAdmin()) {
-      return _buildAppInfoScreen();
-    }
+    final isAdmin = widget.currentUser.isAdmin();
+    if (!isAdmin && cfg.isCloud) return _buildAppInfoScreen();
     final l10n = AppLocalizations.of(context)!;
 
     final destinations = <NavigationRailDestination>[
-      NavigationRailDestination(
-        icon: const Icon(Icons.corporate_fare),
-        label: Text(l10n.settingsNavCompaniesLabel),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.business),
-        label: Text(l10n.settingsNavCompanyInfoLabel),
-      ),
-      if (cfg.extraSettingsTab != null)
+      if (isAdmin) ...[
         NavigationRailDestination(
-          icon: Icon(cfg.extraSettingsTabIcon ?? Icons.group),
-          label: Text(cfg.extraSettingsTabLabel ?? l10n.settingsNavTeamLabel),
+          icon: const Icon(Icons.corporate_fare),
+          label: Text(l10n.settingsNavCompaniesLabel),
         ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.business),
+          label: Text(l10n.settingsNavCompanyInfoLabel),
+        ),
+        if (cfg.extraSettingsTab != null)
+          NavigationRailDestination(
+            icon: Icon(cfg.extraSettingsTabIcon ?? Icons.group),
+            label: Text(cfg.extraSettingsTabLabel ?? l10n.settingsNavTeamLabel),
+          ),
+        if (!cfg.isCloud)
+          NavigationRailDestination(
+            icon: const Icon(Icons.backup),
+            label: Text(l10n.settingsNavBackupLabel),
+          ),
+        if (!cfg.isCloud)
+          NavigationRailDestination(
+            icon: const Icon(Icons.people),
+            label: Text(l10n.settingsNavUsersLabel),
+          ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.settings),
+          label: Text(l10n.pdfSettingsTitle),
+        ),
+        if (Platform.isAndroid)
+          const NavigationRailDestination(
+            icon: Icon(Icons.print_outlined),
+            label: Text('Printer'),
+          ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.file_present),
+          label: Text(l10n.invoiceSettingsAppBarTitle),
+        ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.title),
+          label: Text(l10n.settingsNavColumnLabelsLabel),
+        ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.view_column_outlined),
+          label: Text(l10n.settingsNavProductDetailsLabel),
+        ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.person_outline),
+          label: Text(l10n.settingsNavCustomerDetailsLabel),
+        ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.tune_rounded),
+          label: Text(l10n.settingsNavCustomizeLabel),
+        ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.accessibility_new_rounded),
+          label: Text(l10n.settingsNavAccessibilityLabel),
+        ),
+        NavigationRailDestination(
+          icon: const Icon(Icons.key_rounded),
+          label: Text(l10n.licencesTitle),
+        ),
+      ],
       if (!cfg.isCloud)
         NavigationRailDestination(
-          icon: const Icon(Icons.backup),
-          label: Text(l10n.settingsNavBackupLabel),
+          icon: const Icon(Icons.account_circle_outlined),
+          label: Text(l10n.settingsNavAccountLabel),
         ),
-      if (!cfg.isCloud)
-        NavigationRailDestination(
-          icon: const Icon(Icons.people),
-          label: Text(l10n.settingsNavUsersLabel),
-        ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.settings),
-        label: Text(l10n.pdfSettingsTitle),
-      ),
-      if (Platform.isAndroid)
-        const NavigationRailDestination(
-          icon: Icon(Icons.print_outlined),
-          label: Text('Printer'),
-        ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.file_present),
-        label: Text(l10n.invoiceSettingsAppBarTitle),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.title),
-        label: Text(l10n.settingsNavColumnLabelsLabel),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.view_column_outlined),
-        label: Text(l10n.settingsNavProductDetailsLabel),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.person_outline),
-        label: Text(l10n.settingsNavCustomerDetailsLabel),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.tune_rounded),
-        label: Text(l10n.settingsNavCustomizeLabel),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.accessibility_new_rounded),
-        label: Text(l10n.settingsNavAccessibilityLabel),
-      ),
-      NavigationRailDestination(
-        icon: const Icon(Icons.key_rounded),
-        label: Text(l10n.licencesTitle),
-      ),
       NavigationRailDestination(
         icon: Stack(
           clipBehavior: Clip.none,
@@ -370,7 +394,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
     }
 
-    final refresh = cfg.refreshCaches == null
+    final refresh = !isAdmin || cfg.refreshCaches == null
         ? null
         : IconButton(
             icon: const Icon(Icons.refresh),

@@ -3282,6 +3282,12 @@ class AppLocalizationsBo extends AppLocalizations {
   }
 
   @override
+  String get settingsNavAccountLabel => 'Account';
+
+  @override
+  String get userMgmtChangeUsernameTitle => 'Change Username';
+
+  @override
   String get userMgmtCurrentPasswordLabel => 'ད་ལྟའི་གསང་ཨང་།';
 
   @override
