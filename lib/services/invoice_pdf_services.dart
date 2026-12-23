@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,7 @@ import 'package:invoiso/models/invoice.dart';
 import 'package:invoiso/models/refund.dart';
 import 'package:invoiso/services/pdf_service.dart';
 import 'package:invoiso/services/thermal_printer_service_v1.dart';
+import 'package:invoiso/services/bluetooth_thermal_printer.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
@@ -15,7 +18,44 @@ import 'package:invoiso/l10n/app_localizations.dart';
 import 'package:invoiso/widgets/return_l10n.dart';
 
 class InvoicePdfServices {
+  static bool _androidPrintPending = false;
+
   static Future<void> generatePDF(BuildContext context, Invoice invoice) async {
+    if (invoice.isDraft) return;
+    if (Platform.isAndroid) {
+      if (_androidPrintPending) return;
+      _androidPrintPending = true;
+      try {
+        final preferences =
+            await AndroidPrinterPreferences.load(BackendServices.settings);
+        if (!context.mounted) return;
+        if (preferences.connection == AndroidPrintConnection.bluetooth) {
+          await ThermalPrinterService.printBluetooth(context, invoice,
+              preferences: preferences);
+        } else {
+          final paper = await PDFService.choosePdfPaper(context);
+          if (paper == null || !context.mounted) return;
+          final dateFmt = await BackendServices.settings.getDateFormat();
+          final pdf = await PDFService.generateInvoicePDF(invoice,
+              datePattern: dateFmt.key, paper: paper);
+          final bytes = await pdf.save();
+          if (!context.mounted) return;
+          await Printing.layoutPdf(
+            format: pdf.document.pdfPageList.pages.first.pageFormat,
+            dynamicLayout: false,
+            onLayout: (_) async => bytes,
+          );
+        }
+      } catch (error) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Unable to print: ${printerErrorMessage(error)}')));
+        }
+      } finally {
+        _androidPrintPending = false;
+      }
+      return;
+    }
     try {
       final template = await BackendServices.settings.getInvoiceTemplate();
       if (template == InvoiceTemplate.thermal) {
@@ -40,12 +80,15 @@ class InvoicePdfServices {
 
   static Future<void> previewPDF(BuildContext context, Invoice invoice) async {
     try {
+      final paper = Platform.isAndroid ? await PDFService.choosePdfPaper(context) : null;
+      if (!context.mounted || (Platform.isAndroid && paper == null)) return;
       final dateFmt = await BackendServices.settings.getDateFormat();
       final pdf = await PDFService.generateInvoicePDF(invoice,
-          datePattern: dateFmt.key);
+          datePattern: dateFmt.key, paper: paper);
       final bytes = await pdf.save();
       if (context.mounted) {
-        PDFService.showCenteredPDFViewer(context, bytes, invoice);
+        await PDFService.showCenteredPDFViewer(context, bytes, invoice,
+            paper: paper, printedFormat: pdf.document.pdfPageList.pages.first.pageFormat);
       }
     } catch (e) {
       if (context.mounted) {

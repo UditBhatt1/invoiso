@@ -41,6 +41,29 @@ class InvoiceItem {
     this.restocked = true,
   }) : id = id ?? const Uuid().v4();
 
+  /// Tracked inventory is stored as whole units, and each line is rounded
+  /// when stock is deducted. Cover both the requested quantity and that
+  /// deduction, including when one catalogue product appears on several lines.
+  static Map<String, double> requiredStockByProduct(Iterable<InvoiceItem> items) {
+    final quantities = <String, double>{};
+    final deductions = <String, int>{};
+    for (final item in items) {
+      final id = item.product.id;
+      if (id.startsWith('custom-')) continue;
+      quantities[id] = (quantities[id] ?? 0) + item.quantity;
+      deductions[id] = (deductions[id] ?? 0) + item.quantity.round();
+    }
+    return {
+      for (final entry in quantities.entries)
+        entry.key: entry.value > deductions[entry.key]!
+            ? entry.value
+            : deductions[entry.key]!.toDouble(),
+    };
+  }
+
+  static bool exceedsStock(double required, int available) =>
+      required - available > 1e-9;
+
   double get effectivePrice => unitPrice ?? product.price;
 
   String get effectiveUnit => unit ?? product.unit;

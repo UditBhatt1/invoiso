@@ -10,6 +10,8 @@ import 'package:invoiso/providers/cash_exchange_settings_provider.dart';
 import 'package:invoiso/providers/purchase_bills_settings_provider.dart';
 import 'package:invoiso/providers/repositories.dart';
 import 'package:invoiso/providers/returns_settings_provider.dart';
+import 'package:invoiso/services/auth/remembered_session.dart';
+import 'package:invoiso/utils/session_manager.dart';
 
 class AccessibilityScreen extends ConsumerStatefulWidget {
   const AccessibilityScreen({super.key});
@@ -20,6 +22,7 @@ class AccessibilityScreen extends ConsumerStatefulWidget {
 }
 
 class _AccessibilityScreenState extends ConsumerState<AccessibilityScreen> {
+  int _inactivityMinutes = 30;
   bool _cashExchangeEnabled = false;
   bool _reportsAdminOnly = false;
   bool _purchaseBillsAdminOnly = false;
@@ -27,9 +30,22 @@ class _AccessibilityScreenState extends ConsumerState<AccessibilityScreen> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid) _loadInactivityTimeout();
     _loadCashExchangeEnabled();
     _loadReportsAdminOnly();
     _loadPurchaseBillsAdminOnly();
+  }
+
+  Future<void> _loadInactivityTimeout() async {
+    final timeout = await RememberedSession.timeout();
+    if (mounted) setState(() => _inactivityMinutes = timeout?.inMinutes ?? 0);
+  }
+
+  Future<void> _setInactivityTimeout(int? minutes) async {
+    if (minutes == null) return;
+    await RememberedSession.setTimeout(minutes);
+    await SessionManager.reloadTimeout();
+    if (mounted) setState(() => _inactivityMinutes = minutes);
   }
 
   // Saved immediately and pushed to the provider so the dashboard sidebar
@@ -294,6 +310,23 @@ class _AccessibilityScreenState extends ConsumerState<AccessibilityScreen> {
                     onChanged: _setAttachmentsEnabled,
                   ),
                 ),
+                if (Platform.isAndroid) ...[
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<int>(
+                    value: _inactivityMinutes,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Lock after inactivity',
+                      helperText: 'Use “Never” only on a trusted device.',
+                    ),
+                    items: RememberedSession.timeoutChoices.map((minutes) =>
+                      DropdownMenuItem(value: minutes,
+                        child: Text(minutes == 0 ? 'Never' : '$minutes minutes'),
+                      ),
+                    ).toList(),
+                    onChanged: _setInactivityTimeout,
+                  ),
+                ],
                 const SizedBox(height: 24),
                 if (!Platform.isAndroid) ...[
                   Text(l10n.dashboardKeyboardShortcutsTitle,

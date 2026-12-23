@@ -18,6 +18,7 @@ class SqlitePaymentRepository implements PaymentRepository {
     required DateTime datePaid,
     String? paymentMethod,
     String? notes,
+    String? operationId,
   }) =>
       PaymentService.addPayment(
         invoice: invoice,
@@ -25,6 +26,7 @@ class SqlitePaymentRepository implements PaymentRepository {
         datePaid: datePaid,
         paymentMethod: paymentMethod,
         notes: notes,
+        operationId: operationId,
       );
   @override
   Future<int> addPaymentBatch({

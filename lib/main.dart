@@ -2,16 +2,13 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:invoiso/backup/android_backup_schedule.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/app_config.dart';
-import 'package:invoiso/common/setting_key.dart';
-import 'package:invoiso/database/company_registry_service.dart';
-import 'package:invoiso/database/database_helper.dart';
 import 'package:invoiso/l10n/app_localizations.dart';
 import 'package:invoiso/providers/locale_provider.dart';
-import 'package:invoiso/providers/purchase_bills_settings_provider.dart';
-import 'package:invoiso/providers/repositories.dart';
 import 'package:invoiso/providers/sqlite_repository_overrides.dart';
 import 'package:invoiso/providers/theme_provider.dart';
 import 'package:invoiso/theme/app_theme.dart';
@@ -25,9 +22,18 @@ import 'package:invoiso/repositories/sqlite/sqlite_payment_repository.dart';
 import 'package:invoiso/repositories/sqlite/sqlite_settings_repository.dart';
 import 'package:invoiso/screens/splash_screen.dart';
 import 'package:invoiso/services/backend_services.dart';
-import 'package:invoiso/utils/window_title.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:window_manager/window_manager.dart';
+
+@pragma('vm:entry-point')
+Future<void> invoisoBackupWorker() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await AndroidBackupSchedule.runDue(headless: true);
+  } finally {
+    await const MethodChannel('invoiso/backup_job').invokeMethod<void>('finished');
+  }
+}
 
 Future<void> main() async {
   // Set up error handlers BEFORE runApp
@@ -75,10 +81,6 @@ Future<void> main() async {
   }
   WidgetsFlutterBinding.ensureInitialized();
   registerFallbackNumberSymbols();
-  await CompanyRegistryService.ensureDefaultCompanyRegistered();
-  DatabaseHelper().setActiveFileNameBeforeFirstOpen(
-      await CompanyRegistryService.getActiveCompanyDbFileName());
-  await CompanyRegistryService.nameActiveDbIfMissing();
   BackendServices.configure(
     settings: SqliteSettingsRepository(),
     companyInfo: SqliteCompanyInfoRepository(),
@@ -106,7 +108,6 @@ Future<void> main() async {
       await windowManager.focus();
     });
 
-    await refreshWindowTitle();
   }
 
   runApp(ProviderScope(
@@ -123,35 +124,6 @@ class MyApp extends ConsumerStatefulWidget {
 }
 
 class _MyAppState extends ConsumerState<MyApp> {
-  @override
-  void initState() {
-    super.initState();
-    _loadThemeMode();
-    _loadAppLocale();
-    _loadPurchaseBillsAndSuppliersEnabled();
-  }
-
-  Future<void> _loadThemeMode() async {
-    final key = await ref.read(settingsRepositoryProvider).getThemeMode();
-    if (!mounted) return;
-    ref.read(themeModeProvider.notifier).state = themeModeFromKey(key);
-  }
-
-  Future<void> _loadAppLocale() async {
-    final key = await ref.read(settingsRepositoryProvider).getAppLocale();
-    if (!mounted) return;
-    applyAppLocale(ref, localeFromKey(key));
-  }
-
-  Future<void> _loadPurchaseBillsAndSuppliersEnabled() async {
-    final value = await ref
-        .read(settingsRepositoryProvider)
-        .getSetting(SettingKey.enablePurchaseBillsAndSuppliers);
-    if (!mounted) return;
-    ref.read(enablePurchaseBillsAndSuppliersProvider.notifier).state =
-        value == 'true';
-  }
-
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);

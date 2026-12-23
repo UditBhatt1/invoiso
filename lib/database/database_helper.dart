@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'package:invoiso/common/gst_utils.dart';
+import 'package:invoiso/database/sqlite_snapshot.dart';
 import 'package:invoiso/utils/app_logger.dart';
 import 'package:invoiso/utils/password_utils.dart';
 
@@ -25,36 +28,141 @@ class DatabaseHelper {
   static String _dbFileName = 'invoice_manager.db';
   final dbVersion = 62;
 
-  /// Startup only, before anything has opened a connection yet — just points
-  /// at the right file for the first `_initDB()` call. No close/reopen, so
-  /// it's safe to call unconditionally even when the default filename is
-  /// already correct (the common single-company case).
-  void setActiveFileNameBeforeFirstOpen(String fileName) {
+  Future<Database>? _opening;
+  bool _transitioning = false;
+  bool _allowCreate = true;
+  bool _allowMigration = true;
+
+  /// Use allowCreate only for an explicitly new company or a fresh install.
+  void setActiveFileNameBeforeFirstOpen(String fileName, {bool allowCreate = true, bool allowMigration = true}) {
+    if (_database != null || _opening != null || _transitioning) {
+      throw StateError('Close the database before changing the active company.');
+    }
     _dbFileName = fileName;
+    _allowCreate = allowCreate;
+    _allowMigration = allowMigration;
   }
 
-  /// Runtime switch — a connection may already be open, so close it first.
-  /// Call this when switching the active company on an already-running app.
-  Future<Database> switchToFile(String fileName) async {
-    _dbFileName = fileName;
-    return reinitialize();
+  Future<Database> switchToFile(String fileName, {bool allowCreate = true}) async {
+    _beginTransition();
+    final oldName = _dbFileName;
+    final oldAllowCreate = _allowCreate;
+    final oldAllowMigration = _allowMigration;
+    final oldPath = _path;
+    try {
+      await _closeConnection();
+      _dbFileName = fileName;
+      _allowCreate = allowCreate;
+      _allowMigration = true;
+      return _database = await _initDB();
+    } catch (_) {
+      _dbFileName = oldName;
+      _allowCreate = oldAllowCreate;
+      _allowMigration = oldAllowMigration;
+      _path = oldPath;
+      rethrow;
+    } finally {
+      _transitioning = false;
+    }
   }
 
-  Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDB();
-    return _database!;
+  Future<Database> get database {
+    if (_transitioning) {
+      return Future.error(StateError('Database maintenance is in progress. Try again after it finishes.'));
+    }
+    final open = _database;
+    if (open != null) return Future.value(open);
+    return _opening ??= _openShared();
+  }
+
+  Future<Database> _openShared() async {
+    try {
+      return _database = await _initDB();
+    } finally {
+      _opening = null;
+    }
   }
 
   Future<Database> _initDB() async {
     final dbDir = await getApplicationSupportDirectory();
-    _path = join(dbDir.path, _dbFileName);
-    return await openDatabase(
-      _path!,
+    final file = join(dbDir.path, _dbFileName);
+    if (!await File(file).exists() && !_allowCreate) {
+      throw StateError('The selected company database is missing. Reconnect its storage or restore a backup.');
+    }
+    final db = await openValidatedFile(file, allowMigration: _allowMigration);
+    _path = file;
+    _allowCreate = false;
+    return db;
+  }
+
+  /// Opens a live or staged database. Sqflite wraps migrations in a transaction.
+  Future<Database> openValidatedFile(String file, {bool allowMigration = true}) async {
+    final existed = await File(file).exists();
+    if (existed && await File(file).length() < 100) {
+      throw const FormatException('An existing company database is incomplete.');
+    }
+    if (existed) {
+      // Android's writable SQLite open may delete a corrupt database. Probe
+      // read-only first, where sqflite uses a non-destructive error handler.
+      await SqliteSnapshot.validate(file, maxVersion: dbVersion, quick: true);
+    }
+    return openDatabase(
+      file,
       version: dbVersion,
-      onCreate: _createDB,
-      onUpgrade: _upgradeDB,
+      singleInstance: false,
+      onConfigure: (db) async {
+        if (!existed) return;
+        final version = await db.getVersion();
+        if (version == 0 || version > dbVersion) {
+          throw FormatException('Unsupported company database version $version.');
+        }
+        if (version < dbVersion) {
+          if (!allowMigration) {
+            throw StateError('Open Invoiso to finish the database upgrade before backing up.');
+          }
+          final stamp = DateTime.now().microsecondsSinceEpoch;
+          await SqliteSnapshot.create(db, '$file.pre-migration-$stamp.invoicedb',
+              maxVersion: dbVersion);
+        }
+      },
+      onCreate: (db, version) async {
+        if (existed) throw StateError('Refusing to initialize an existing file.');
+        await _createDB(db, version);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await _upgradeDB(db, oldVersion, newVersion);
+        await SqliteSnapshot.validateConnection(db);
+      },
+      onDowngrade: (_, oldVersion, __) async =>
+          throw FormatException('Database v$oldVersion needs a newer Invoiso version.'),
     );
+  }
+
+  void _beginTransition() {
+    if (_transitioning) throw StateError('Database maintenance is already in progress.');
+    _transitioning = true;
+  }
+
+  /// Blocks new database access, awaits open operations, and closes the
+  /// connection before a file replacement. The callback must not call database.
+  Future<T> replaceDatabase<T>(Future<T> Function(String path) operation,
+      {Future<void> Function(Database)? safetyBackup}) async {
+    _beginTransition();
+    try {
+      if (_opening != null) await _opening;
+      final path = _path;
+      if (path == null) throw StateError('Open a company database before restoring.');
+      if (safetyBackup != null) {
+        final db = _database;
+        if (db == null) throw StateError('Open a company database before restoring.');
+        await db.transaction((_) async {});
+        await safetyBackup(db);
+      }
+      await _closeConnection();
+      return await operation(path);
+    } finally {
+      _transitioning = false;
+    }
   }
 
   @visibleForTesting
@@ -1564,7 +1672,9 @@ class DatabaseHelper {
     await db.delete('users');
   }
 
-  Future<void> close() async {
+  Future<void> _closeConnection() async {
+    final opening = _opening;
+    if (opening != null) await opening;
     final db = _database;
     if (db != null) {
       await db.close();
@@ -1572,14 +1682,16 @@ class DatabaseHelper {
     }
   }
 
-  /// Closes the current connection, clears the singleton reference, and
-  /// re-opens a fresh connection. Call this after the DB file is replaced
-  /// (e.g. after a backup restore).
-  Future<Database> reinitialize() async {
-    await close();
-    _database = await _initDB();
-    return _database!;
+  Future<void> close() async {
+    _beginTransition();
+    try {
+      await _closeConnection();
+    } finally {
+      _transitioning = false;
+    }
   }
+
+  Future<Database> reinitialize() => switchToFile(_dbFileName, allowCreate: _allowCreate);
 }
 
 /// Runs [query] once per chunk of at most 900 [ids] and concatenates the

@@ -8,11 +8,11 @@ import 'package:invoiso/common/common.dart';
 import 'package:invoiso/common/supported_currencies.dart';
 import 'package:flutter/material.dart';
 import 'package:invoiso/widgets/responsive_list_layout.dart';
+import 'package:invoiso/widgets/mobile_catalog_navigation.dart';
 import 'package:flutter/services.dart';
 import 'package:invoiso/common/constants.dart';
 import 'package:invoiso/models/customer.dart';
 import 'package:invoiso/models/customer_list_stats.dart';
-import 'package:invoiso/models/company_info.dart';
 import 'package:invoiso/models/user.dart';
 import 'package:invoiso/widgets/copyable_text.dart';
 import 'package:invoiso/widgets/discovery_banner.dart';
@@ -33,7 +33,17 @@ import 'package:invoiso/utils/fs_utils.dart';
 class CustomerManagementScreenV2 extends ConsumerStatefulWidget {
   final User user;
   final void Function(Customer customer)? onViewCustomerStatement;
-  const CustomerManagementScreenV2({super.key, required this.user, this.onViewCustomerStatement});
+  const CustomerManagementScreenV2({
+    super.key, required this.user, this.onViewCustomerStatement,
+  }) : _category = null, _onRecordsChanged = null;
+
+  const CustomerManagementScreenV2._categoryList({
+    required this.user, this.onViewCustomerStatement, required int category,
+    required VoidCallback onRecordsChanged,
+  }) : _category = category, _onRecordsChanged = onRecordsChanged;
+
+  final int? _category;
+  final VoidCallback? _onRecordsChanged;
 
   @override
   ConsumerState<CustomerManagementScreenV2> createState() =>
@@ -55,6 +65,8 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   int _pageSize = 10;
   int _currentPage = 0;
   bool _isLoading = false;
+  bool _pageLoading = false;
+  bool _outstandingOnly = false;
   String? _companyCountry;
   String get _taxWord => isIndiaCountry(_companyCountry)
       ? AppLocalizations.of(context)!.taxWordGst
@@ -64,6 +76,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   List<String> _outstandingCurrencies = [];
   String? _selectedOutstandingCurrency;
   final FocusNode _searchFocusNode = FocusNode();
+  final _searchController = TextEditingController();
 
   // Form controllers
   final _nameController = TextEditingController();
@@ -90,10 +103,42 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
     'outstanding': true,
   };
 
+  bool? _overviewLayout;
+  bool get _mobileOverview => _overviewLayout == true;
+  bool get _categoryList => widget._category != null;
+  String? _listError;
+  String _extraFilter = 'all';
+  final _resultsScroll = ScrollController();
+
+  void _scrollToResultsStart() {
+    if (_resultsScroll.hasClients) _resultsScroll.jumpTo(0);
+  }
+
+  void _resolveLayout(bool overview) {
+    if (_overviewLayout == overview) return;
+    _overviewLayout = overview;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _overviewLayout == overview) _loadCustomers();
+    });
+  }
+
+  Future<void> _openCategory(int category) async {
+    var changed = false;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => CustomerManagementScreenV2._categoryList(
+        user: widget.user,
+        category: category,
+        onRecordsChanged: () => changed = true,
+        onViewCustomerStatement: widget.onViewCustomerStatement,
+      ),
+    ));
+    if (mounted && changed) await _loadCustomers();
+  }
+
   @override
   void initState() {
     super.initState();
-    _loadCustomers();
+    _activeTabV2 = widget._category ?? 0;
     _loadStatsCardsVisibilityV2();
     _loadFieldSettings();
     _loadDetailsBannerDismissed();
@@ -147,7 +192,9 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
     _gstinController.dispose();
     _businessNameController.dispose();
     _extraFields.dispose();
+    _resultsScroll.dispose();
     _searchFocusNode.dispose();
+    _searchController.dispose();
     _searchDebounce?.cancel();
     super.dispose();
   }
@@ -161,16 +208,23 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
       final companyRepo = ref.read(companyInfoRepositoryProvider);
       final settingsRepo = ref.read(settingsRepositoryProvider);
       final reportRepo = ref.read(reportRepositoryProvider);
-      final results = await Future.wait([
-        customerRepo.getCustomerListStats(),
+      if (_mobileOverview) {
+        final (stats, company) = await (
+          customerRepo.getCustomerListStats(), companyRepo.getCompanyInfo(),
+        ).wait;
+        if (!mounted) return;
+        setState(() {
+          _statsV2 = stats;
+          _companyCountry = company?.country;
+        });
+        return;
+      }
+      final (stats, company, defaultCurrency, currencies) = await (
+        _categoryList ? Future.value(_statsV2) : customerRepo.getCustomerListStats(),
         companyRepo.getCompanyInfo(),
         settingsRepo.getCurrency(),
         reportRepo.getInvoiceCurrencies(),
-      ]);
-      final stats = results[0] as CustomerListStats;
-      final company = results[1] as CompanyInfo?;
-      final defaultCurrency = results[2] as CurrencyOption;
-      final currencies = results[3] as List<String>;
+      ).wait;
 
       // Keep the user's chosen currency across a refresh; otherwise default
       // to the shop's currency if it has invoices, else the first one that does.
@@ -181,7 +235,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
               ? defaultCurrency.code
               : (currencies.isNotEmpty ? currencies.first : defaultCurrency.code));
       final outstanding = await reportRepo.getOutstandingByCustomer(currencyCode: selected);
-      final withOutstanding = await _countWithOutstanding(outstanding);
+      final withOutstanding = _categoryList ? 0 : await _countWithOutstanding(outstanding);
 
       if(!mounted) return;
       setState(() {
@@ -192,12 +246,17 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
         _selectedOutstandingCurrency = selected;
         _outstandingByCustomer = outstanding;
         _outstandingCurrencySymbol = SupportedCurrencies.fromCode(selected).symbol;
-        _currentPage = 0;
+        if (!_categoryList) _currentPage = 0;
       });
       await _loadPageV2();
     } catch (e) {
       if (!mounted) return;
-      _showSnackBar(AppLocalizations.of(context)!.customerMgmtLoadErrorMessage(e.toString()), isError: true);
+      final message = AppLocalizations.of(context)!.customerMgmtLoadErrorMessage(e.toString());
+      if (_categoryList) {
+        setState(() => _listError = message);
+      } else {
+        _showSnackBar(message, isError: true);
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -208,7 +267,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
     setState(() => _selectedOutstandingCurrency = code);
     final outstanding =
         await ref.read(reportRepositoryProvider).getOutstandingByCustomer(currencyCode: code);
-    final withOutstanding = await _countWithOutstanding(outstanding);
+    final withOutstanding = _categoryList ? 0 : await _countWithOutstanding(outstanding);
     if (!mounted) return;
     setState(() {
       _outstandingByCustomer = outstanding;
@@ -229,11 +288,14 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
 
   // _activeTabV2 index → CustomerService list tab key (5 = with outstanding,
   // filtered in Dart on top of 'all').
-  String get _tabKeyV2 =>
-      const ['all', 'business', 'individual', 'tax', 'no_tax', 'all'][_activeTabV2];
+  String get _tabKeyV2 {
+    final category = const ['all', 'business', 'individual', 'tax', 'no_tax', 'all'][_activeTabV2];
+    return _categoryList && _extraFilter != 'all'
+        ? '$category+$_extraFilter' : category;
+  }
 
-  bool get _needsOutstandingOrderV2 =>
-      _activeTabV2 == 5 || _sortBy == 'outstanding';
+  bool get _filterOutstanding => _activeTabV2 == 5 || _outstandingOnly;
+  bool get _needsOutstandingOrderV2 => _filterOutstanding || _sortBy == 'outstanding';
 
   // Every matching customer id in list order (ids only). Outstanding tab and
   // sort are applied here from _outstandingByCustomer until invoice totals
@@ -244,7 +306,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
         tab: _tabKeyV2,
         orderBy: _sortBy,
         ascending: _isAscending);
-    if (_activeTabV2 == 5) {
+    if (_filterOutstanding) {
       ids = ids.where((id) => (_outstandingByCustomer[id] ?? 0) > 0.005).toList();
     }
     if (_sortBy == 'outstanding') {
@@ -263,48 +325,67 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   // sort in SQL; outstanding tab/sort via _orderedIdsV2, then just this
   // page's customers are fetched.
   Future<void> _loadPageV2() async {
+    if (!mounted || _mobileOverview) return;
     final requestId = ++_pageRequestId;
     final repo = ref.read(customerRepositoryProvider);
+    setState(() {
+      _pageLoading = true;
+      _listError = null;
+    });
     try {
+      final size = _pageSize;
+      final tab = _tabKeyV2;
+      final query = _searchQuery;
+      final sort = _sortBy;
+      final ascending = _isAscending;
+      var requestedPage = _currentPage;
       Future<(List<Customer>, int)> load() async {
         if (_needsOutstandingOrderV2) {
           final ids = await _orderedIdsV2();
           final pageIds =
-              ids.skip(_currentPage * _pageSize).take(_pageSize).toList();
+              ids.skip(requestedPage * size).take(size).toList();
           return (await repo.getCustomersByIds(pageIds), ids.length);
         }
         final results = await Future.wait([
           repo.getCustomerListPage(
-              offset: _currentPage * _pageSize,
-              limit: _pageSize,
-              query: _searchQuery,
-              tab: _tabKeyV2,
-              orderBy: _sortBy,
-              ascending: _isAscending),
-          repo.getCustomerListCount(query: _searchQuery, tab: _tabKeyV2),
+              offset: requestedPage * size, limit: size, query: query, tab: tab,
+              orderBy: sort, ascending: ascending),
+          repo.getCustomerListCount(query: query, tab: tab),
         ]);
         return (results[0] as List<Customer>, results[1] as int);
       }
 
       var (page, total) = await load();
       // Current page fell off the end (e.g. last row on the last page deleted).
-      final maxPage = total == 0 ? 0 : (total - 1) ~/ _pageSize;
-      if (_currentPage > maxPage) {
-        _currentPage = maxPage;
+      if (requestId != _pageRequestId || !mounted) return;
+      final maxPage = total == 0 ? 0 : (total - 1) ~/ size;
+      if (requestedPage > maxPage) {
+        requestedPage = maxPage;
         (page, total) = await load();
       }
       if (requestId != _pageRequestId || !mounted) return;
       setState(() {
+        _currentPage = requestedPage;
         _pageCustomers = page;
         _filteredTotal = total;
       });
     } catch (e) {
       if (requestId != _pageRequestId || !mounted) return;
-      _showSnackBar(AppLocalizations.of(context)!.customerMgmtLoadErrorMessage(e.toString()), isError: true);
+      final message = AppLocalizations.of(context)!.customerMgmtLoadErrorMessage(e.toString());
+      if (_categoryList) {
+        setState(() => _listError = message);
+      } else {
+        _showSnackBar(message, isError: true);
+      }
+    } finally {
+      if (mounted && requestId == _pageRequestId) {
+        setState(() => _pageLoading = false);
+      }
     }
   }
 
   void _changePage(int page) {
+    _scrollToResultsStart();
     if(!mounted) return;
     setState(() => _currentPage = page);
     _loadPageV2();
@@ -394,114 +475,186 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
       context: context,
       builder: (context) {
         bool isSaving = false;
-        return StatefulBuilder(builder: (context, setDialogState) {
-        final screenWidth = MediaQuery.sizeOf(context).width;
-        final compact = screenWidth < 600;
-        return AlertDialog(
-        insetPadding: compact
-            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12)
-            : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Icon(
-              isEdit ? Icons.edit : Icons.visibility,
-              color: Theme.of(context).primaryColor,
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(isEdit
-                  ? AppLocalizations.of(context)!.customerMgmtEditCustomerTitle
-                  : AppLocalizations.of(context)!.customerMgmtViewCustomerTitle),
-            ),
-          ],
-        ),
-        content: SizedBox(
-          width: compact ? screenWidth - 72 : (screenWidth * 0.4).clamp(420.0, 660.0),
-          child: Form(
-            key: dialogFormKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final screenWidth = MediaQuery.sizeOf(context).width;
+            final compact = screenWidth < 600;
+            return AlertDialog(
+              scrollable: true,
+              insetPadding: compact
+                  ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12)
+                  : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              title: Row(
                 children: [
-                  _buildDialogTextField(nameCtrl, AppLocalizations.of(context)!.fieldNameLabel, Icons.person,
-                      readOnly: !isEdit),
-                  const SizedBox(height: 16),
-                  _buildDialogTextField(businessNameCtrl, AppLocalizations.of(context)!.fieldBusinessNameLabel, Icons.business_center,
-                      readOnly: !isEdit, maxLength: 100),
-                  const SizedBox(height: 16),
-                  _buildDialogTextField(emailCtrl, AppLocalizations.of(context)!.fieldEmailLabel, Icons.email,
-                      readOnly: !isEdit, keyboardType: TextInputType.emailAddress),
-                  const SizedBox(height: 16),
-                  _buildDialogTextField(phoneCtrl, AppLocalizations.of(context)!.fieldPhoneLabel, Icons.phone,
-                      readOnly: !isEdit,
-                      keyboardType: TextInputType.phone,
-                      maxLength: 12),
-                  const SizedBox(height: 16),
-                  _buildDialogTextField(gstinCtrl, AppLocalizations.of(context)!.fieldTaxVatNumberLabel(_taxWord), Icons.receipt_long,
-                      readOnly: !isEdit, maxLength: 50),
-                  const SizedBox(height: 16),
-                  if (isIndiaCountry(_companyCountry)) ...[
-                    _gstStateField(gstinCtrl, stateCode,
-                        isEdit ? (v) => setDialogState(() => stateCode = v) : null),
-                    const SizedBox(height: 16),
-                  ],
-                  _buildDialogTextField(addressCtrl, AppLocalizations.of(context)!.fieldAddressLabel, Icons.location_on,
-                      readOnly: !isEdit, maxLines: 3, maxLength: 100),
-                  CustomerExtraFields(
-                    controller: extraFields,
-                    settings: _fieldSettings,
-                    readOnly: !isEdit,
-                    billingName: nameCtrl,
-                    billingPhone: phoneCtrl,
-                    billingAddress: addressCtrl,
+                  Icon(
+                    isEdit ? Icons.edit : Icons.visibility,
+                    color: Theme.of(context).primaryColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      isEdit
+                          ? AppLocalizations.of(
+                              context,
+                            )!.customerMgmtEditCustomerTitle
+                          : AppLocalizations.of(
+                              context,
+                            )!.customerMgmtViewCustomerTitle,
+                    ),
                   ),
                 ],
               ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppLocalizations.of(context)!.actionClose),
-          ),
-          if (isEdit)
-            FilledButton.icon(
-              onPressed: isSaving ? null : () async {
-                if (!dialogFormKey.currentState!.validate()) return;
-                final l10n = AppLocalizations.of(context)!;
-                setDialogState(() => isSaving = true);
-                try {
-                  final updatedCustomer = extraFields.applyTo(Customer(
-                    id: customer.id,
-                    name: nameCtrl.text.trim(),
-                    email: emailCtrl.text.trim(),
-                    phone: phoneCtrl.text.trim(),
-                    address: addressCtrl.text.trim(),
-                    gstin: gstinCtrl.text.trim(),
-                    businessName: businessNameCtrl.text.trim(),
-                    stateCode: GstUtils.stateCodeFromGstin(gstinCtrl.text) ?? stateCode,
-                  ), _fieldSettings);
+              content: SizedBox(
+                width: compact
+                    ? screenWidth - 72
+                    : (screenWidth * 0.4).clamp(420.0, 660.0),
+                child: Form(
+                  key: dialogFormKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildDialogTextField(
+                        nameCtrl,
+                        AppLocalizations.of(context)!.fieldNameLabel,
+                        Icons.person,
+                        readOnly: !isEdit,
+                      ),
+                      const SizedBox(height: 16),
+                      _buildDialogTextField(
+                        businessNameCtrl,
+                        AppLocalizations.of(context)!.fieldBusinessNameLabel,
+                        Icons.business_center,
+                        readOnly: !isEdit,
+                        maxLength: 100,
+                      ),
+                      const SizedBox(height: 16),
+                      _buildDialogTextField(
+                        emailCtrl,
+                        AppLocalizations.of(context)!.fieldEmailLabel,
+                        Icons.email,
+                        readOnly: !isEdit,
+                        keyboardType: TextInputType.emailAddress,
+                      ),
+                      const SizedBox(height: 16),
+                      _buildDialogTextField(
+                        phoneCtrl,
+                        AppLocalizations.of(context)!.fieldPhoneLabel,
+                        Icons.phone,
+                        readOnly: !isEdit,
+                        keyboardType: TextInputType.phone,
+                        maxLength: 12,
+                      ),
+                      const SizedBox(height: 16),
+                      _buildDialogTextField(
+                        gstinCtrl,
+                        AppLocalizations.of(
+                          context,
+                        )!.fieldTaxVatNumberLabel(_taxWord),
+                        Icons.receipt_long,
+                        readOnly: !isEdit,
+                        maxLength: 50,
+                      ),
+                      const SizedBox(height: 16),
+                      if (isIndiaCountry(_companyCountry)) ...[
+                        _gstStateField(
+                          gstinCtrl,
+                          stateCode,
+                          isEdit
+                              ? (v) => setDialogState(() => stateCode = v)
+                              : null,
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      _buildDialogTextField(
+                        addressCtrl,
+                        AppLocalizations.of(context)!.fieldAddressLabel,
+                        Icons.location_on,
+                        readOnly: !isEdit,
+                        maxLines: 3,
+                        maxLength: 100,
+                      ),
+                      CustomerExtraFields(
+                        controller: extraFields,
+                        settings: _fieldSettings,
+                        readOnly: !isEdit,
+                        billingName: nameCtrl,
+                        billingPhone: phoneCtrl,
+                        billingAddress: addressCtrl,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(AppLocalizations.of(context)!.actionClose),
+                ),
+                if (isEdit)
+                  FilledButton.icon(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            if (!dialogFormKey.currentState!.validate()) return;
+                            final l10n = AppLocalizations.of(context)!;
+                            setDialogState(() => isSaving = true);
+                            try {
+                              final updatedCustomer = extraFields.applyTo(
+                                Customer(
+                                  id: customer.id,
+                                  name: nameCtrl.text.trim(),
+                                  email: emailCtrl.text.trim(),
+                                  phone: phoneCtrl.text.trim(),
+                                  address: addressCtrl.text.trim(),
+                                  gstin: gstinCtrl.text.trim(),
+                                  businessName: businessNameCtrl.text.trim(),
+                                  stateCode:
+                                      GstUtils.stateCodeFromGstin(
+                                        gstinCtrl.text,
+                                      ) ??
+                                      stateCode,
+                                ),
+                                _fieldSettings,
+                              );
 
-                  await ref.read(customerRepositoryProvider).updateCustomer(updatedCustomer);
-                  await _loadCustomers();
-                  if (context.mounted) Navigator.pop(context);
-                  _showSnackBar(l10n.customerMgmtUpdatedMessage);
-                } finally {
-                  if (context.mounted) setDialogState(() => isSaving = false);
-                }
-              },
-              icon: isSaving
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.save),
-              label: Text(isSaving
-                  ? AppLocalizations.of(context)!.createInvoiceSavingEllipsisLabel
-                  : AppLocalizations.of(context)!.actionUpdate),
-            ),
-        ],
+                              await ref
+                                  .read(customerRepositoryProvider)
+                                  .updateCustomer(updatedCustomer);
+                              widget._onRecordsChanged?.call();
+                              await _loadCustomers();
+                              if (context.mounted) Navigator.pop(context);
+                              _showSnackBar(l10n.customerMgmtUpdatedMessage);
+                            } finally {
+                              if (context.mounted) {
+                                setDialogState(() => isSaving = false);
+                              }
+                            }
+                          },
+                    icon: isSaving
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.save),
+                    label: Text(
+                      isSaving
+                          ? AppLocalizations.of(
+                              context,
+                            )!.createInvoiceSavingEllipsisLabel
+                          : AppLocalizations.of(context)!.actionUpdate,
+                    ),
+                  ),
+              ],
+            );
+          },
         );
-        });
       },
     );
   }
@@ -564,7 +717,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
           children: [
             const Icon(Icons.warning_amber_rounded, color: Colors.orange),
             const SizedBox(width: 8),
-            Text(AppLocalizations.of(context)!.customerMgmtConfirmDeleteTitle),
+            Flexible(child: Text(AppLocalizations.of(context)!.customerMgmtConfirmDeleteTitle)),
           ],
         ),
         content: Text(AppLocalizations.of(context)!.customerMgmtDeleteConfirmBody(customer.name)),
@@ -584,6 +737,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
 
     if (result == true) {
       await ref.read(customerRepositoryProvider).deleteCustomer(customer.id);
+      widget._onRecordsChanged?.call();
       await _loadCustomers();
       _showSnackBar(l10n.customerMgmtDeletedMessage);
     }
@@ -653,7 +807,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
           children: [
             Icon(Icons.upload_file, color: Theme.of(context).primaryColor),
             const SizedBox(width: 10),
-            Text(AppLocalizations.of(context)!.customerMgmtImportCsvDialogTitle),
+            Flexible(child: Text(AppLocalizations.of(context)!.customerMgmtImportCsvDialogTitle)),
           ],
         ),
         content: SizedBox(
@@ -1158,9 +1312,11 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
 
   // Export = every customer matching the current search/tab/sort, fetched
   // only when the user exports (the screen itself holds one page).
-  Future<List<Customer>> _filteredForExportV2() async => ref
-      .read(customerRepositoryProvider)
-      .getCustomersByIds(await _orderedIdsV2());
+  Future<List<Customer>> _filteredForExportV2() async {
+    final repo = ref.read(customerRepositoryProvider);
+    final ids = _mobileOverview ? await repo.getCustomerListIds() : await _orderedIdsV2();
+    return repo.getCustomersByIds(ids);
+  }
 
   Future<void> _exportToCSV() async {
     final l10n = AppLocalizations.of(context)!;
@@ -1279,7 +1435,23 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   }
 
   @override
-  Widget build(BuildContext context) => _buildV2(context);
+  Widget build(BuildContext context) {
+    if (!_categoryList) return _buildV2(context);
+    _resolveLayout(false);
+    final l10n = AppLocalizations.of(context)!;
+    return CatalogResultsPage(
+      title: _catalogCategories()[widget._category!].label,
+      search: _searchFilterRowV2(),
+      scrollController: _resultsScroll,
+      rowCount: _pageCustomers.length,
+      rowBuilder: (context, index) => _mobileCustomerRow(_pageCustomers[index]),
+      pagination: _paginationV2(_pageCustomers, _filteredTotal == 0 ? 1 : (_filteredTotal / _pageSize).ceil()),
+      loading: _isLoading || _pageLoading,
+      error: _listError,
+      emptyMessage: l10n.createInvoiceNoCustomersFoundMessage,
+      onRetry: _loadCustomers,
+    );
+  }
 
   // ============================================================
   // V2 — flat / modern layout. Reuses all v1 state, controllers,
@@ -1297,6 +1469,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   int get _withOutstandingCountV2 => _withOutstandingCount;
 
   void _onSearchChangedV2(String value) {
+    _scrollToResultsStart();
     // Debounced: each change queries the database (Issues.md #43).
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 300), () {
@@ -1310,6 +1483,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   }
 
   void _onSortSelectionV2(String field, bool ascending) {
+    _scrollToResultsStart();
     if (!mounted) return;
     setState(() {
       _sortBy = field;
@@ -1341,10 +1515,12 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
   }
 
   Future<void> _viewCustomerV2(Customer c) async {
+    _searchFocusNode.unfocus();
     await _showCustomerDialog(c, false);
   }
 
   Future<void> _editCustomerV2(Customer c) async {
+    _searchFocusNode.unfocus();
     // _showCustomerDialog reloads via _loadCustomers on save, which keeps the
     // active tab/search/sort.
     await _showCustomerDialog(c, true);
@@ -1452,6 +1628,37 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
     );
   }
 
+  List<CatalogCategory> _catalogCategories() {
+    return [
+      (
+        label: AppLocalizations.of(context)!.customerMgmtTotalCustomersLabel,
+        count: _statsV2.all,
+        icon: Icons.groups_outlined,
+        accent: Theme.of(context).primaryColor,
+      ),
+      (
+        label: AppLocalizations.of(context)!.customerMgmtBusinessesLabel,
+        count: _businessesCountV2,
+        icon: Icons.apartment_outlined,
+        accent: Colors.green,
+      ),
+      (
+        label: AppLocalizations.of(context)!.customerMgmtIndividualsLabel,
+        count: _individualsCountV2,
+        icon: Icons.person_outline,
+        accent: Colors.deepPurple,
+      ),
+      (
+        label: AppLocalizations.of(
+          context,
+        )!.customerMgmtTaxRegisteredLabel(_taxWord),
+        count: _gstRegisteredCountV2,
+        icon: Icons.receipt_long_outlined,
+        accent: Colors.orange,
+      ),
+    ];
+  }
+
   Widget _statCardsRowV2() {
     final cards = [
       _statCardV2(
@@ -1507,23 +1714,30 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
     );
   }
 
-  Widget _headerBarV2() {
+  Widget _headerBarV2({bool mobile = false}) {
     return ResponsiveListToolbar(
       primary: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(AppLocalizations.of(context)!.customerMgmtTitle,
+          Text(
+            AppLocalizations.of(context)!.customerMgmtTitle,
+            overflow: mobile ? null : TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+          if (!mobile) const SizedBox(height: 2),
+          if (!mobile)
+            Text(
+              AppLocalizations.of(context)!.customerMgmtSubtitle,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: Theme.of(context).colorScheme.onSurface)),
-          const SizedBox(height: 2),
-          Text(AppLocalizations.of(context)!.customerMgmtSubtitle,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 13,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
         ],
       ),
       actions: Wrap(
@@ -1532,73 +1746,112 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          OutlinedButton.icon(
-            onPressed: _showImportDialog,
-            icon: const Icon(Icons.upload_file_outlined, size: 16),
-            label: Text(AppLocalizations.of(context)!.actionImport),
-          ),
-          OutlinedButton.icon(
-            onPressed: _exportToCSV,
-            icon: const Icon(Icons.file_download_outlined, size: 16),
-            label: Text(AppLocalizations.of(context)!.actionExport),
-          ),
-          if (widget.user.isAdmin())
+          if (!mobile)
+            OutlinedButton.icon(
+              onPressed: _showImportDialog,
+              icon: const Icon(Icons.upload_file_outlined, size: 16),
+              label: Text(AppLocalizations.of(context)!.actionImport),
+            ),
+          if (!mobile)
+            OutlinedButton.icon(
+              onPressed: _exportToCSV,
+              icon: const Icon(Icons.file_download_outlined, size: 16),
+              label: Text(AppLocalizations.of(context)!.actionExport),
+            ),
+          if (mobile || widget.user.isAdmin())
             PopupMenuButton<String>(
-              tooltip:
-                  AppLocalizations.of(context)!.invoiceMgmtMoreActionsTooltip,
-              onSelected: (value) {
+              tooltip: AppLocalizations.of(
+                context,
+              )!.invoiceMgmtMoreActionsTooltip,
+              onSelected: (value) async {
+                if (value == 'import') await _showImportDialog();
+                if (value == 'export_csv') await _exportToCSV();
+                if (value == 'refresh') await _loadCustomers();
                 if (value == 'export_pdf') _exportToPDF();
                 if (value == 'delete_all') _confirmDeleteAll();
               },
               itemBuilder: (ctx) => [
-                PopupMenuItem<String>(
-                  value: 'export_pdf',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                      const SizedBox(width: 8),
-                      Text(AppLocalizations.of(context)!
-                          .customerMgmtExportPdfMenuLabel),
-                    ],
+                if (mobile) ...[
+                  PopupMenuItem(
+                    value: 'import',
+                    child: Text(AppLocalizations.of(context)!.actionImport),
                   ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'delete_all',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.delete_sweep,
-                          color: Colors.red, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                          AppLocalizations.of(context)!
-                              .customerMgmtDeleteAllTitle,
-                          style: const TextStyle(color: Colors.red)),
-                    ],
+                  PopupMenuItem(
+                    value: 'export_csv',
+                    child: Text(AppLocalizations.of(context)!.actionExport),
                   ),
-                ),
+                  PopupMenuItem(
+                    value: 'refresh',
+                    child: Text(AppLocalizations.of(context)!.actionRefresh),
+                  ),
+                ],
+                if (widget.user.isAdmin()) ...[
+                  PopupMenuItem<String>(
+                    value: 'export_pdf',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(
+                          AppLocalizations.of(
+                            context,
+                          )!.customerMgmtExportPdfMenuLabel,
+                        )),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'delete_all',
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.delete_sweep,
+                          color: Colors.red,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(
+                          AppLocalizations.of(
+                            context,
+                          )!.customerMgmtDeleteAllTitle,
+                          style: const TextStyle(color: Colors.red),
+                        )),
+                      ],
+                    ),
+                  ),
+                ],
               ],
-              child: _menuButtonLookV2(Icons.more_horiz,
-                  AppLocalizations.of(context)!.commonMoreLabel),
+              icon: mobile ? const Icon(Icons.more_vert) : null,
+              child: mobile
+                  ? null
+                  : _menuButtonLookV2(
+                      Icons.more_horiz,
+                      AppLocalizations.of(context)!.commonMoreLabel,
+                    ),
             ),
-          IconButton(
-            onPressed: _isLoading ? null : _loadCustomers,
-            icon: _isLoading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.refresh),
-            tooltip: AppLocalizations.of(context)!.actionRefresh,
-          ),
+          if (!mobile)
+            IconButton(
+              onPressed: _isLoading ? null : _loadCustomers,
+              icon: _isLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+              tooltip: AppLocalizations.of(context)!.actionRefresh,
+            ),
           FilledButton.icon(
             onPressed: () => setState(() => _showAddPanelV2 = true),
             icon: const Icon(Icons.add, size: 18),
             label: Text(
-                AppLocalizations.of(context)!.customerMgmtNewCustomerButton),
+              AppLocalizations.of(context)!.customerMgmtNewCustomerButton,
+            ),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+                borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+              ),
             ),
           ),
         ],
@@ -1630,7 +1883,9 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
           Expanded(
             child: TextField(
               focusNode: _searchFocusNode,
+              controller: _searchController,
               onChanged: _onSearchChangedV2,
+              textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: l10n.customerMgmtSearchHint(_taxWord),
                 prefixIcon: const Icon(Icons.search, size: 20),
@@ -1655,15 +1910,35 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
             icon: const Icon(Icons.filter_list),
             onSelected: (value) {
               if (value.startsWith('filter:')) {
+                _scrollToResultsStart();
                 final filter = value.substring('filter:'.length);
                 if (!mounted) return;
                 setState(() {
                   _currentPage = 0;
-                  _activeTabV2 = switch (filter) {
-                    'gst' => 3,
-                    'no_gst' => 4,
-                    _ => _activeTabV2 >= 3 ? 0 : _activeTabV2,
-                  };
+                  if (_categoryList) {
+                    _extraFilter = switch (filter) {
+                      'gst' => 'tax',
+                      'no_gst' => 'no_tax',
+                      _ => 'all',
+                    };
+                  } else {
+                    _activeTabV2 = switch (filter) {
+                      'gst' => 3,
+                      'no_gst' => 4,
+                      _ => _activeTabV2 >= 3 ? 0 : _activeTabV2,
+                    };
+                  }
+                });
+                _loadPageV2();
+              } else if (value == 'export_csv') {
+                _exportToCSV();
+              } else if (value == 'export_pdf') {
+                _exportToPDF();
+              } else if (value == 'outstanding') {
+                _scrollToResultsStart();
+                setState(() {
+                  _outstandingOnly = !_outstandingOnly;
+                  _currentPage = 0;
                 });
                 _loadPageV2();
               } else if (value.startsWith('currency:')) {
@@ -1687,6 +1962,7 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
                 child: Text(l10n.invoiceMgmtFilterLabel,
                     style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
+              if (widget._category != 3) ...[
               PopupMenuItem<String>(
                   value: 'filter:all',
                   child: Text(l10n.customerMgmtAllTaxStatusesLabel(_taxWord))),
@@ -1697,6 +1973,13 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
               PopupMenuItem<String>(
                   value: 'filter:no_gst',
                   child: Text(l10n.customerMgmtWithoutTaxLabel(_taxWord))),
+              ],
+              if (_categoryList)
+                CheckedPopupMenuItem(
+                  value: 'outstanding',
+                  checked: _outstandingOnly,
+                  child: Text(l10n.customerMgmtWithOutstandingLabel),
+                ),
               if (_outstandingCurrencies.length > 1) ...[
                 const PopupMenuDivider(),
                 PopupMenuItem<String>(
@@ -1750,7 +2033,12 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
                   checked: _visibleColumnsV2['outstanding'] ?? true,
                   child: Text(l10n.invoiceMgmtColOutstanding)),
               const PopupMenuDivider(),
-              CheckedPopupMenuItem<String>(
+              if (_categoryList) ...[
+                PopupMenuItem(value: 'export_csv', child: Text(l10n.actionExport)),
+                if (widget.user.isAdmin())
+                  PopupMenuItem(value: 'export_pdf', child: Text(l10n.customerMgmtExportPdfMenuLabel)),
+              ],
+              if (!_categoryList) CheckedPopupMenuItem<String>(
                 value: 'stats',
                 checked: _showStatsCardsV2,
                 child: Text(_showStatsCardsV2
@@ -2057,10 +2345,13 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
                     ? () => _changePage(_currentPage - 1)
                     : null,
                 icon: const Icon(Icons.chevron_left),
+                tooltip: AppLocalizations.of(context)!.actionPrevious,
                 iconSize: 20,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                visualDensity: VisualDensity.compact,
+                constraints: _categoryList
+                    ? const BoxConstraints(minWidth: 48, minHeight: 48)
+                    : const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: _categoryList ? VisualDensity.standard : VisualDensity.compact,
               ),
               Container(
                 padding:
@@ -2084,10 +2375,13 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
                     ? () => _changePage(_currentPage + 1)
                     : null,
                 icon: const Icon(Icons.chevron_right),
+                tooltip: AppLocalizations.of(context)!.actionNext,
                 iconSize: 20,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                visualDensity: VisualDensity.compact,
+                constraints: _categoryList
+                    ? const BoxConstraints(minWidth: 48, minHeight: 48)
+                    : const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: _categoryList ? VisualDensity.standard : VisualDensity.compact,
               ),
             ],
           ),
@@ -2122,7 +2416,10 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
         ),
         if (widget.onViewCustomerStatement case final openStatement?)
           PopupMenuItem<VoidCallback>(
-            value: () => openStatement(customer),
+            value: () {
+              if (_categoryList) Navigator.of(context).pop();
+              openStatement(customer);
+            },
             child: Text(l10n.customerMgmtViewStatementTooltip),
           ),
         if (widget.user.isAdmin())
@@ -2191,241 +2488,343 @@ class _CustomerManagementScreenV2State extends ConsumerState<CustomerManagementS
     return Container(
       decoration: _flatCardDecorationV2(context),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
-            child: Row(
-              children: [
-                Text(AppLocalizations.of(context)!.customerMgmtNewCustomerButton,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 20),
-                  onPressed: () => setState(() => _showAddPanelV2 = false),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-              child: FocusTraversalGroup(
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildFormField(_nameController, AppLocalizations.of(context)!.fieldNameLabel, Icons.person, true,
-                          maxLength: 50),
-                      const SizedBox(height: 16),
-                      _buildFormField(_businessNameController, AppLocalizations.of(context)!.fieldBusinessNameLabel,
-                          Icons.business_center, false,
-                          maxLength: 100),
-                      const SizedBox(height: 16),
-                      _buildFormField(_phoneController, AppLocalizations.of(context)!.fieldPhoneLabel, Icons.phone, true,
-                          keyboardType: TextInputType.phone, maxLength: 12),
-                      const SizedBox(height: 16),
-                      _buildFormField(_emailController, AppLocalizations.of(context)!.fieldEmailLabel, Icons.email, false,
-                          maxLength: 100, keyboardType: TextInputType.emailAddress),
-                      const SizedBox(height: 16),
-                      _buildFormField(_gstinController, AppLocalizations.of(context)!.fieldTaxVatNumberLabel(_taxWord),
-                          Icons.receipt_long, false,
-                          maxLength: 50),
-                      const SizedBox(height: 16),
-                      if (isIndiaCountry(_companyCountry)) ...[
-                        _gstStateField(_gstinController, _stateCode,
-                            (v) => setState(() => _stateCode = v)),
-                        const SizedBox(height: 16),
-                      ],
-                      _buildFormField(_addressController, AppLocalizations.of(context)!.fieldAddressLabel, Icons.location_on,
-                          false,
-                          maxLines: 3, maxLength: 500),
-                      CustomerExtraFields(
-                        controller: _extraFields,
-                        settings: _fieldSettings,
-                        billingName: _nameController,
-                        billingPhone: _phoneController,
-                        billingAddress: _addressController,
+      child: CatalogFormLayout(
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      AppLocalizations.of(
+                        context,
+                      )!.customerMgmtNewCustomerButton,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => setState(() => _showAddPanelV2 = false),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+          child: FocusTraversalGroup(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildFormField(
+                    _nameController,
+                    AppLocalizations.of(context)!.fieldNameLabel,
+                    Icons.person,
+                    true,
+                    maxLength: 50,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildFormField(
+                    _businessNameController,
+                    AppLocalizations.of(context)!.fieldBusinessNameLabel,
+                    Icons.business_center,
+                    false,
+                    maxLength: 100,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildFormField(
+                    _phoneController,
+                    AppLocalizations.of(context)!.fieldPhoneLabel,
+                    Icons.phone,
+                    true,
+                    keyboardType: TextInputType.phone,
+                    maxLength: 12,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildFormField(
+                    _emailController,
+                    AppLocalizations.of(context)!.fieldEmailLabel,
+                    Icons.email,
+                    false,
+                    maxLength: 100,
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildFormField(
+                    _gstinController,
+                    AppLocalizations.of(
+                      context,
+                    )!.fieldTaxVatNumberLabel(_taxWord),
+                    Icons.receipt_long,
+                    false,
+                    maxLength: 50,
+                  ),
+                  const SizedBox(height: 16),
+                  if (isIndiaCountry(_companyCountry)) ...[
+                    _gstStateField(
+                      _gstinController,
+                      _stateCode,
+                      (v) => setState(() => _stateCode = v),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  _buildFormField(
+                    _addressController,
+                    AppLocalizations.of(context)!.fieldAddressLabel,
+                    Icons.location_on,
+                    false,
+                    maxLines: 3,
+                    maxLength: 500,
+                  ),
+                  CustomerExtraFields(
+                    controller: _extraFields,
+                    settings: _fieldSettings,
+                    billingName: _nameController,
+                    billingPhone: _phoneController,
+                    billingAddress: _addressController,
+                  ),
+                ],
               ),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+        footer: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Checkbox(
-                      value: _addAnotherAfterSavingV2,
-                      onChanged: (v) =>
-                          setState(() => _addAnotherAfterSavingV2 = v ?? false),
-                    ),
-                    Expanded(child: Text(AppLocalizations.of(context)!.customerMgmtAddAnotherLabel)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          _clearForm();
-                          setState(() => _showAddPanelV2 = false);
-                        },
-                        child: Text(AppLocalizations.of(context)!.actionCancel),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton.icon(
-                        onPressed: _isLoading ? null : _addCustomerV2,
-                        icon: _isLoading
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.save_outlined, size: 18),
-                        label: Text(AppLocalizations.of(context)!.customerMgmtSaveCustomerButton),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
           ),
-        ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Checkbox(
+                    value: _addAnotherAfterSavingV2,
+                    onChanged: (v) =>
+                        setState(() => _addAnotherAfterSavingV2 = v ?? false),
+                  ),
+                  Expanded(
+                    child: Text(
+                      AppLocalizations.of(context)!.customerMgmtAddAnotherLabel,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        _clearForm();
+                        setState(() => _showAddPanelV2 = false);
+                      },
+                      child: Text(AppLocalizations.of(context)!.actionCancel),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: _isLoading ? null : _addCustomerV2,
+                      icon: _isLoading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.save_outlined, size: 18),
+                      label: Text(
+                        AppLocalizations.of(
+                          context,
+                        )!.customerMgmtSaveCustomerButton,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildV2(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // Add/Edit panel width: was a flat 400px, squeezed into a Row
-            // next to the main content (which could force the main
-            // content's Expanded to near-zero on narrow windows). Now the
-            // panel floats as an overlay instead, so it never steals width
-            // from the table, and its own width scales a bit with the
-            // window on large screens (capped so it doesn't get unwieldy)
-            // while dropping to full width (minus margins) on narrow ones.
-            final panelWidth = constraints.maxWidth < 750
-                ? constraints.maxWidth - 32
-                : (constraints.maxWidth * 0.42).clamp(520.0, 680.0);
+  Future<void> _openDetailsSettings() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => const CustomerDetailsSettingsScreen()));
+    if (mounted) await _loadFieldSettings();
+  }
 
-            return Stack(
-              children: [
-                // The table section no longer relies on `Expanded` to fill
-                // leftover space — it sizes itself naturally (header row +
-                // actual row heights + pagination row), and sits in a plain
-                // SliverToBoxAdapter below the rest of the page's content,
-                // inside this CustomScrollView. Nothing here is forced into
-                // a box smaller than it needs, so there's nothing to
-                // overflow: if the natural content is taller than the
-                // visible viewport, the page scrolls further to show it,
-                // and if it fits (only a couple of customers), it fits with
-                // no extra scrolling.
-                CustomScrollView(
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                      sliver: SliverToBoxAdapter(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (widget.user.isAdmin())
-                              DiscoveryBanner(
-                                visible: _showDetailsBanner,
-                                margin: const EdgeInsets.only(bottom: 16),
-                                icon: Icons.tune,
-                                iconColor: const Color(0xFF2563EB),
-                                backgroundColor: const Color(0xFFEFF6FF),
-                                borderColor: const Color(0xFFBFDBFE),
-                                title: Text(
-                                  AppLocalizations.of(context)!.customerMgmtDetailsBannerTitle,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
-                                      color: Color(0xFF1E40AF)),
-                                ),
-                                subtitle: Text(
-                                  AppLocalizations.of(context)!.customerMgmtDetailsBannerSubtitle,
-                                  style: const TextStyle(fontSize: 12, color: Color(0xFF3B82F6)),
-                                ),
-                                actionLabel: AppLocalizations.of(context)!.productMgmtConfigureAction,
-                                onAction: () async {
-                                  await Navigator.of(context).push(MaterialPageRoute(
-                                      builder: (_) => const CustomerDetailsSettingsScreen()));
-                                  _loadFieldSettings();
-                                },
-                                actionColor: const Color(0xFF2563EB),
-                                onDismiss: _dismissDetailsBanner,
-                                dismissIconColor: const Color(0xFF93C5FD),
-                              ),
-                            _headerBarV2(),
-                            const SizedBox(height: 12),
-                            if (_showStatsCardsV2) ...[
-                              _statCardsRowV2(),
-                              const SizedBox(height: 12),
-                            ],
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: _flatCardDecorationV2(context),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _searchFilterRowV2(),
-                                  const SizedBox(height: 10),
-                                  _tabsRowV2(),
+  Widget _buildV2(BuildContext context) {
+    return PopScope(
+      canPop: !_showAddPanelV2,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _showAddPanelV2) setState(() => _showAddPanelV2 = false);
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Add/Edit panel width: was a flat 400px, squeezed into a Row
+              // next to the main content (which could force the main
+              // content's Expanded to near-zero on narrow windows). Now the
+              // panel floats as an overlay instead, so it never steals width
+              // from the table, and its own width scales a bit with the
+              // window on large screens (capped so it doesn't get unwieldy)
+              // while dropping to full width (minus margins) on narrow ones.
+              final panelWidth = constraints.maxWidth < 750
+                  ? constraints.maxWidth - 32
+                  : (constraints.maxWidth * 0.42).clamp(520.0, 680.0);
+
+              final overview = useMobileCatalog(context, constraints.maxWidth);
+              _resolveLayout(overview);
+
+              return Stack(
+                children: [
+                  // The table section no longer relies on `Expanded` to fill
+                  // leftover space — it sizes itself naturally (header row +
+                  // actual row heights + pagination row), and sits in a plain
+                  // SliverToBoxAdapter below the rest of the page's content,
+                  // inside this CustomScrollView. Nothing here is forced into
+                  // a box smaller than it needs, so there's nothing to
+                  // overflow: if the natural content is taller than the
+                  // visible viewport, the page scrolls further to show it,
+                  // and if it fits (only a couple of customers), it fits with
+                  // no extra scrolling.
+                  if (overview)
+                    ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                      children: [
+                        _headerBarV2(mobile: true),
+                        const SizedBox(height: 8),
+                        if (widget.user.isAdmin() && _showDetailsBanner) ...[
+                          CatalogCustomizationNotice(
+                            title: AppLocalizations.of(
+                              context,
+                            )!.customerMgmtDetailsBannerTitle,
+                            onOpen: _openDetailsSettings,
+                            onDismiss: _dismissDetailsBanner,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (_isLoading) const LinearProgressIndicator(),
+                        CatalogSummaryGrid(
+                          categories: _catalogCategories(),
+                          onSelected: _openCategory,
+                        ),
+                      ],
+                    )
+                  else
+                    CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (widget.user.isAdmin())
+                                  DiscoveryBanner(
+                                    visible: _showDetailsBanner,
+                                    margin: const EdgeInsets.only(bottom: 16),
+                                    icon: Icons.tune,
+                                    iconColor: const Color(0xFF2563EB),
+                                    backgroundColor: const Color(0xFFEFF6FF),
+                                    borderColor: const Color(0xFFBFDBFE),
+                                    title: Text(
+                                      AppLocalizations.of(
+                                        context,
+                                      )!.customerMgmtDetailsBannerTitle,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
+                                        color: Color(0xFF1E40AF),
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      AppLocalizations.of(
+                                        context,
+                                      )!.customerMgmtDetailsBannerSubtitle,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF3B82F6),
+                                      ),
+                                    ),
+                                    actionLabel: AppLocalizations.of(
+                                      context,
+                                    )!.productMgmtConfigureAction,
+                                    onAction: _openDetailsSettings,
+                                    actionColor: const Color(0xFF2563EB),
+                                    onDismiss: _dismissDetailsBanner,
+                                    dismissIconColor: const Color(0xFF93C5FD),
+                                  ),
+                                _headerBarV2(),
+                                const SizedBox(height: 12),
+                                if (_showStatsCardsV2) ...[
+                                  _statCardsRowV2(),
+                                  const SizedBox(height: 12),
                                 ],
-                              ),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: _flatCardDecorationV2(context),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _searchFilterRowV2(),
+                                      const SizedBox(height: 10),
+                                      _tabsRowV2(),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                              ],
                             ),
-                            const SizedBox(height: 12),
-                          ],
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          sliver: SliverToBoxAdapter(child: _tableSectionV2()),
+                        ),
+                      ],
+                    ),
+                  if (_showAddPanelV2) ...[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _showAddPanelV2 = false),
+                        child: Container(
+                          color: Colors.black.withValues(alpha: 0.3),
                         ),
                       ),
                     ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      sliver: SliverToBoxAdapter(
-                        child: _tableSectionV2(),
-                      ),
+                    Positioned(
+                      top: 16,
+                      right: 16,
+                      bottom: 16,
+                      width: panelWidth,
+                      child: _addPanelV2(),
                     ),
                   ],
-                ),
-                if (_showAddPanelV2) ...[
-                  Positioned.fill(
-                    child: GestureDetector(
-                      onTap: () => setState(() => _showAddPanelV2 = false),
-                      child: Container(color: Colors.black.withValues(alpha: 0.3)),
-                    ),
-                  ),
-                  Positioned(
-                    top: 16,
-                    right: 16,
-                    bottom: 16,
-                    width: panelWidth,
-                    child: _addPanelV2(),
-                  ),
                 ],
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

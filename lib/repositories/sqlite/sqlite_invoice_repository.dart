@@ -5,9 +5,9 @@ import 'package:invoiso/repositories/invoice_repository.dart';
 
 class SqliteInvoiceRepository implements InvoiceRepository {
   @override
-  Future<void> insertInvoice(Invoice invoice) => InvoiceService.insertInvoice(invoice);
+  Future<void> insertInvoice(Invoice invoice, {InitialInvoicePayment? payment}) => InvoiceService.insertInvoice(invoice, payment: payment);
   @override
-  Future<void> updateInvoice(Invoice invoice) => InvoiceService.updateInvoice(invoice);
+  Future<void> updateInvoice(Invoice invoice, {InitialInvoicePayment? payment}) => InvoiceService.updateInvoice(invoice, payment: payment);
   @override
   Future<double> getPreviousBalanceDueForInvoice(Invoice invoice) =>
       InvoiceService.getPreviousBalanceDueForInvoice(invoice);

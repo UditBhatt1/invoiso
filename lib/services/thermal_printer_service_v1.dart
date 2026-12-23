@@ -1,13 +1,17 @@
+import 'dart:io';
 import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:invoiso/services/backend_services.dart';
+import 'package:invoiso/services/bluetooth_thermal_printer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_esc_pos_utils/flutter_esc_pos_utils.dart';
 import 'package:intl/intl.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/models/invoice.dart';
+import 'package:invoiso/models/invoice_item.dart';
 import 'package:invoiso/services/pdf/pdf_service.dart';
+import 'package:invoiso/services/pdf/pdf_settings.dart';
 import 'package:invoiso/services/pdf/pdf_widgets.dart'
     show
         invoiceTaxLabel,
@@ -26,14 +30,56 @@ import 'package:thermal_printer/thermal_printer.dart';
 /// This is what fixes garbled thermal output — the printer gets its native
 /// command language instead of a rasterized page the driver may mishandle.
 class ThermalPrinterService {
+  static final bluetooth = BluetoothPrintJobs(
+    const AndroidBluetoothPrinterTransport(),
+  );
+
+  static Future<void> printBluetooth(BuildContext context, Invoice invoice,
+      {AndroidPrinterPreferences? preferences}) async {
+    if (invoice.isDraft) return;
+    try {
+      await bluetooth.print(
+        () async =>
+            preferences ??
+            await AndroidPrinterPreferences.load(BackendServices.settings),
+        (paper) => buildReceiptBytes(invoice, paper: paper, manualTear: true),
+      );
+      if (context.mounted) _notice(context, bluetoothPrintSent);
+    } catch (error) {
+      if (context.mounted) _notice(context, printerErrorMessage(error));
+    }
+  }
+
+  static void _notice(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  static Future<List<int>> buildTestReceipt(PageSize paper) async {
+    final is58 = paper == PageSize.thermal58;
+    final generator = Generator(
+        is58 ? PaperSize.mm58 : PaperSize.mm80, await CapabilityProfile.load());
+    return _stripKanjiCancel([
+      ...generator.reset(),
+      ...generator.text('Invoiso printer test',
+          styles: const PosStyles(bold: true)),
+      ...generator.text(is58 ? '58 mm / 384 dots' : '80 mm paper'),
+      ...generator.text('-' * (is58 ? 32 : 48)),
+      ...generator.text('Check that the full line prints.'),
+      ...generator.feed(3),
+    ]);
+  }
+
   static Future<void> printInvoice(
       BuildContext context, Invoice invoice) async {
+    if (Platform.isAndroid) return printBluetooth(context, invoice);
     final discovered = await UsbPrinterConnector.discoverPrinters();
     if (!context.mounted) return;
 
     await showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Print Receipt'),
         content: SizedBox(
           width: 360,
@@ -48,20 +94,28 @@ class ThermalPrinterService {
                 const Text('No USB printers found.')
               else
                 ...discovered.map((p) => ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(p.name),
-                  onTap: () async {
-                    Navigator.pop(dialogContext);
-                    final input = UsbPrinterInput(
-                      name: p.detail.name,
-                      vendorId: p.detail.vendorId,
-                      productId: p.detail.productId,
-                    );
-                    await _printToDevice(
-                        type: PrinterType.usb, model: input, invoice: invoice);
-                  },
-                )),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(p.name),
+                      onTap: () async {
+                        Navigator.pop(dialogContext);
+                        final input = UsbPrinterInput(
+                          name: p.detail.name,
+                          vendorId: p.detail.vendorId,
+                          productId: p.detail.productId,
+                        );
+                        try {
+                          await _printToDevice(
+                              type: PrinterType.usb,
+                              model: input,
+                              invoice: invoice);
+                        } catch (error) {
+                          if (context.mounted) {
+                            _notice(context, printerErrorMessage(error));
+                          }
+                        }
+                      },
+                    )),
               if (kDebugMode) ...[
                 const Divider(height: 24),
                 const Text('Test via network (e.g. local ESC/POS listener)',
@@ -88,10 +142,18 @@ class ThermalPrinterService {
     required Invoice invoice,
   }) async {
     final manager = PrinterManager.instance;
-    final bytes = await _buildReceiptBytes(invoice);
-    await manager.connect(type: type, model: model);
-    await manager.send(type: type, bytes: bytes);
-    await manager.disconnect(type: type);
+    final bytes = await buildReceiptBytes(invoice);
+    if (!await manager.connect(type: type, model: model)) {
+      throw StateError('Could not connect to the printer.');
+    }
+    try {
+      if (!await manager.send(type: type, bytes: bytes)) {
+        throw StateError(
+            'Sending failed. Check the receipt before printing again.');
+      }
+    } finally {
+      await manager.disconnect(type: type);
+    }
   }
 
   /// Mirrors [PDFService.generateInvoicePDF]'s content exactly (same
@@ -100,33 +162,51 @@ class ThermalPrinterService {
   /// row()/absolute-column-position feature — that's what produced the
   /// broken layout on real/virtual printers; plain text lines with manual
   /// space padding render correctly everywhere.
-  static Future<List<int>> _buildReceiptBytes(Invoice invoice) async {
+  static Future<List<int>> buildReceiptBytes(Invoice invoice,
+      {PageSize? paper, bool manualTear = false}) async {
     final dateFmt = await BackendServices.settings.getDateFormat();
     await AmountFormat.load(); // Number format setting
-    final settings = await PDFService.fetchPdfSettings(datePattern: dateFmt.key);
+    final settings =
+        await PDFService.fetchPdfSettings(datePattern: dateFmt.key);
     await PDFService.attachReturnInfo(invoice);
     final previousBalanceDue = settings.showPreviousBalance
-        ? await BackendServices.invoices.getPreviousBalanceDueForInvoice(invoice)
+        ? await BackendServices.invoices
+            .getPreviousBalanceDueForInvoice(invoice)
         : 0.0;
+    final margin = await BackendServices.settings
+        .getSetting(SettingKey.thermalWidthMargin);
+    return encodeReceipt(
+      invoice,
+      settings,
+      paper: paper,
+      manualTear: manualTear,
+      margin: int.tryParse(margin ?? '') ?? 1,
+      previousBalanceDue: previousBalanceDue,
+    );
+  }
+
+  /// Encodes a receipt using the same document options as the PDF renderer.
+  static Future<List<int>> encodeReceipt(
+    Invoice invoice,
+    PdfGenerationSettings settings, {
+    PageSize? paper,
+    bool manualTear = false,
+    int margin = 1,
+    double previousBalanceDue = 0,
+  }) async {
     final effectivePreviousBalance =
-    settings.showPreviousBalance ? previousBalanceDue : 0.0;
-
-    final is58 = settings.pageSize == PageSize.thermal58;
-
-    // Trim a few chars off the textbook 32/48 — real hardware often
-    // physically clips the last column(s) on full-width lines. Adjustable
-    // per-install via SettingKey.thermalWidthMargin since printer models vary
-    // (e.g. WOOSIM WSP-R241 needed 1).
-    final marginStr = await BackendServices.settings.getSetting(SettingKey.thermalWidthMargin);
-    final margin = int.tryParse(marginStr ?? '') ?? 1;
-    final itemLayout =
-        await BackendServices.settings.getSetting(SettingKey.thermalItemLayout) ?? 'table';
-    if(kDebugMode) print(margin);
-    final width = (is58 ? 32 : 48) - margin;
-    if(kDebugMode)  print(width);
+        settings.showPreviousBalance ? previousBalanceDue : 0.0;
+    final is58 = (paper ?? settings.pageSize) == PageSize.thermal58;
+    final itemLayout = settings.thermalItemLayout;
+    final width = (is58 ? 32 : 48) -
+        (manualTear ? margin.clamp(0, 10) : margin.clamp(-10, 10));
     final profile = await CapabilityProfile.load();
-    final generator = Generator(is58 ? PaperSize.mm58 : PaperSize.mm80, profile,spaceBetweenRows: 1);
-    final currency = invoice.currencySymbol;
+    final generator = Generator(is58 ? PaperSize.mm58 : PaperSize.mm80, profile,
+        spaceBetweenRows: 1);
+    final currency =
+        manualTear && invoice.currencySymbol.runes.any((rune) => rune > 126)
+            ? invoice.currencyCode
+            : invoice.currencySymbol;
     final company = settings.company;
 
     final showItemTax =
@@ -137,11 +217,12 @@ class ThermalPrinterService {
     final labels = settings.columnLabels;
     final priceHeader = labels['price'] ?? 'Rate';
     final totalHeader = labels['total'] ?? 'Total';
-    List<int> bytes = [];
+    final bytes = <int>[if (manualTear) ...generator.reset()];
 
     // ESC/POS only has fixed glyph sizes, so map the company-name size
     // setting onto them; 'medium' keeps the previous double-height default.
-    final nameSize = thermalCompanyNameSizeFromKey(settings.thermalCompanyNameSize);
+    final nameSize =
+        thermalCompanyNameSizeFromKey(settings.thermalCompanyNameSize);
     final headHeight = nameSize == ThermalCompanyNameSize.medium ||
             nameSize == ThermalCompanyNameSize.large
         ? PosTextSize.size2
@@ -153,42 +234,51 @@ class ThermalPrinterService {
         ? PosFontType.fontB
         : PosFontType.fontA;
 
-    void line(String text, {PosAlign align = PosAlign.left, bool bold = false,bool isHead = false})
-    {
-      if(isHead) {
-        bytes += generator.text(text, styles: PosStyles(align: align, bold: bold,height: headHeight,width: headWidth,fontType: headFont,));
+    void line(String text,
+        {PosAlign align = PosAlign.left,
+        bool bold = false,
+        bool isHead = false}) {
+      final styles = PosStyles(
+        align: align,
+        bold: bold,
+        height: isHead ? headHeight : PosTextSize.size1,
+        width: isHead ? headWidth : PosTextSize.size1,
+        fontType: isHead ? headFont : PosFontType.fontA,
+      );
+      final limit = width ~/ (isHead && headWidth == PosTextSize.size2 ? 2 : 1);
+      final printable = text
+          .replaceAll('’', "'")
+          .replaceAll(RegExp('[–—−]'), '-')
+          .replaceAll(RegExp(r'[\x00-\x09\x0b-\x1f\x7f]'), ' ');
+      final safe = String.fromCharCodes(printable.runes
+          .map((rune) => rune <= (manualTear ? 126 : 255) ? rune : 63));
+      if (manualTear) {
+        for (final row in _wrapReceiptText(safe, limit)) {
+          bytes.addAll(
+              generator.text(row, styles: styles, maxCharsPerLine: limit));
+        }
       } else {
-        bytes += generator.text(text, styles: PosStyles(align: align, bold: bold,));
+        bytes.addAll(generator.text(safe, styles: styles));
       }
     }
 
     void twoCol(String left, String right, {bool bold = false}) {
       final pad = width - left.length - right.length;
-      final text = pad > 0 ? '$left${' ' * pad}$right' : '$left $right';
-      line(text, bold: bold);
+      if (manualTear && pad < 1 && left.isNotEmpty && right.isNotEmpty) {
+        line(left, bold: bold);
+        line(right, align: PosAlign.right, bold: bold);
+      } else {
+        line(pad > 0 ? '$left${' ' * pad}$right' : '$left $right', bold: bold);
+      }
     }
 
-    /*
-    void twoCol2(String left, String right, {bool bold = false}) {
-      bytes += generator.row(
-          [
-        PosColumn(
-          text: left,
-          width: 7,
-          styles: PosStyles(align: PosAlign.left, underline: false, bold: bold,fontType: PosFontType.fontB),
-        ),
-        PosColumn(
-          text: right,
-          width: 5,
-          styles: PosStyles(align: PosAlign.right, underline: false, bold: bold,fontType: PosFontType.fontB),
-        ),
-      ]);
+    void hr() {
+      if (manualTear) {
+        line('-' * width);
+      } else {
+        bytes.addAll(generator.hr());
+      }
     }
-    */
-
-    void hr() {bytes+=generator.hr();}
-
-    //void hr2() => line('-' * width);
 
     String padRight(String s, int w) =>
         s.length >= w ? s.substring(0, w) : s + ' ' * (w - s.length);
@@ -203,7 +293,7 @@ class ThermalPrinterService {
 
     // ── Business header ──
     if (settings.showCompanyName && (company?.name ?? '').isNotEmpty) {
-      line(company!.name, align: PosAlign.center, bold: true,isHead: true);
+      line(company!.name, align: PosAlign.center, bold: true, isHead: true);
     }
     if (settings.showAddress && (company?.address ?? '').isNotEmpty) {
       line(company!.address, align: PosAlign.center);
@@ -241,20 +331,23 @@ class ThermalPrinterService {
         'FSSAI: ${company!.fssaiCode}',
     ]);
     hr();
-    line((invoice.invoiceTitle ?? invoice.type).toUpperCase(), align: PosAlign.center, bold: true);
+    line((invoice.invoiceTitle ?? invoice.type).toUpperCase(),
+        align: PosAlign.center, bold: true);
     if (invoice.status == 'declined') {
       line('*** DECLINED ***', align: PosAlign.center, bold: true);
     }
     hr();
 
     // ── Invoice meta ──
-    final dateFormatter = DateFormat(dateFmt.key, 'en_US');
+    final dateFormatter = DateFormat(settings.datePattern, 'en_US');
     final dateStr = settings.showTimeInPdf
         ? '${dateFormatter.format(invoice.date)} ${DateFormat(settings.pdfTimeFormat == '12' ? 'h:mm a' : 'HH:mm', 'en_US').format(invoice.date)}'
         : dateFormatter.format(invoice.date);
     final numberText = invoice.pdfNumberText(settings.prefixFor(invoice.type),
         showLeadingZeros: settings.showLeadingZeros);
-    twoCol(numberText != null ? '${invoice.thermalNumberLabel}: $numberText' : '', 'Date: $dateStr');
+    twoCol(
+        numberText != null ? '${invoice.thermalNumberLabel}: $numberText' : '',
+        'Date: $dateStr');
     if (invoice.dueDate != null) {
       twoCol('Due:', dateFormatter.format(invoice.dueDate!));
     }
@@ -302,8 +395,17 @@ class ThermalPrinterService {
     // Table layout: compact column widths, tight enough to still fit on
     // 58mm (31 chars) while leaving extra room for the name on 80mm.
     final slW = settings.showSlNo ? 2 : 0;
-    final qtyW = settings.showQuantity ? 4 : 0;
-    final rates = [for (final i in invoice.items) AmountFormat.money(i.effectivePrice)];
+    String quantity(InvoiceItem item) =>
+        item.quantity == item.quantity.roundToDouble()
+            ? item.quantity.toInt().toString()
+            : item.quantity.toStringAsFixed(2);
+    final qtyW = settings.showQuantity
+        ? invoice.items.fold(max(4, qtyLabel.length),
+            (width, item) => max(width, quantity(item).length))
+        : 0;
+    final rates = [
+      for (final i in invoice.items) AmountFormat.money(i.effectivePrice)
+    ];
     final totals = [for (final i in invoice.items) AmountFormat.money(i.total)];
     // Widen rate/total to the longest amount: padLeft cuts from the left, so a
     // narrow column would silently drop leading digits (1,250.00 → ,250.00).
@@ -313,8 +415,7 @@ class ThermalPrinterService {
     final rateW = widest(rates, max(6, priceHeader.length)),
         totalW = widest(totals, max(7, totalHeader.length));
     // GST keeps its statutory heading; otherwise the custom Tax label.
-    final taxRateHeader =
-        settings.showGst ? 'GST%' : (labels['tax'] ?? 'Tax%');
+    final taxRateHeader = settings.showGst ? 'GST%' : (labels['tax'] ?? 'Tax%');
     // Widen to the longest rate too (8.25% would print as .25%).
     final taxRates = [
       for (final i in invoice.items)
@@ -331,7 +432,13 @@ class ThermalPrinterService {
     final nameW = nameRoom.clamp(1, 999);
     // Long amounts can leave no room for the name (or overflow the paper) —
     // print this receipt in the detailed layout instead (name on its own line).
-    final useTable = itemLayout != 'detailed' && nameRoom >= 3;
+    final useTable = itemLayout != 'detailed' &&
+        nameRoom >= 3 &&
+        (!manualTear ||
+            (invoice.items.length < 100 &&
+                invoice.items.every((item) =>
+                    item.product.displayName(settings.showAliasName).length <=
+                    nameRoom)));
 
     String singleLineRow(String sl, String name, String qty, String rate,
         String? gst, String total) {
@@ -348,22 +455,28 @@ class ThermalPrinterService {
 
     if (useTable) {
       line(
-          singleLineRow(labels['slNo'] ?? 'Sl', labels['item'] ?? 'Description',
-              qtyLabel, priceHeader, showItemTax ? taxRateHeader : null, totalHeader),
+          singleLineRow(
+              labels['slNo'] ?? 'Sl',
+              labels['item'] ?? 'Description',
+              qtyLabel,
+              priceHeader,
+              showItemTax ? taxRateHeader : null,
+              totalHeader),
           bold: true);
     } else {
       final itemLabel = labels['item'] ?? 'Item';
-      twoCol(settings.showSlNo ? '${labels['slNo'] ?? '#'} $itemLabel' : itemLabel,
-          totalHeader, bold: true);
+      twoCol(
+          settings.showSlNo ? '${labels['slNo'] ?? '#'} $itemLabel' : itemLabel,
+          totalHeader,
+          bold: true);
     }
     hr();
     var totalQuantity = 0.0;
     for (var i = 0; i < invoice.items.length; i++) {
       final item = invoice.items[i];
       totalQuantity += item.quantity;
-      final qtyNum = item.quantity == item.quantity.roundToDouble()
-          ? item.quantity.toInt().toString()
-          : item.quantity.toStringAsFixed(2);
+      final qtyNum = quantity(item);
+      final name = item.product.displayName(settings.showAliasName);
       final qtyUnit = item.effectiveUnit.trim().isEmpty
           ? qtyNum
           : '$qtyNum ${item.effectiveUnit}';
@@ -373,28 +486,31 @@ class ThermalPrinterService {
       final total = totals[i];
 
       if (useTable) {
-        line(singleLineRow('${i + 1}', item.product.name, qty, rate,
+        line(singleLineRow('${i + 1}', name, qty, rate,
             showItemTax ? taxRates[i] : null, total));
       } else {
-        line(settings.showSlNo
-            ? '${i + 1} ${item.product.name}'
-            : item.product.name, bold: true);
+        line(settings.showSlNo ? '${i + 1} $name' : name, bold: true);
         final detailParts = [
           if (settings.showQuantity) '$qtyLabel:$qty',
           '$priceHeader:$rate',
         ];
-        if (showItemTax) detailParts.add('${AppFormatters.formatTaxRate(item.product.tax_rate)}%');
+        if (showItemTax) {
+          detailParts
+              .add('${AppFormatters.formatTaxRate(item.product.tax_rate)}%');
+        }
         detailParts.add(total);
         line('  ${detailParts.join('  ')}');
       }
       if (settings.showHsnColumn && item.product.hsncode.trim().isNotEmpty) {
-        line('  ${labels['hsn'] ?? (isIndiaCountry(company?.country) ? 'HSN' : 'HS Code')}: ${item.product.hsncode}');
+        line(
+            '  ${labels['hsn'] ?? (isIndiaCountry(company?.country) ? 'HSN' : 'HS Code')}: ${item.product.hsncode}');
       }
       if (settings.showDescription && item.printedDescription.isNotEmpty) {
         line('  ${item.printedDescription}');
       }
       if (settings.showDiscount && item.totalDiscount > 0) {
-        line('  ${labels['discount'] ?? 'Disc'}: -${AmountFormat.money(item.totalDiscount)}'
+        line(
+            '  ${labels['discount'] ?? 'Disc'}: -${AmountFormat.money(item.totalDiscount)}'
             '${item.discountIsPercent ? ' (${item.discount == item.discount.roundToDouble() ? item.discount.toInt() : item.discount}%)' : ''}');
       }
     }
@@ -409,7 +525,8 @@ class ThermalPrinterService {
         // empty, so a total wider than qtyW can overflow instead of truncating.
         final labelW = slW + (settings.showSlNo ? 1 : 0) + nameW;
         final totalLabel = 'Total $qtyLabel';
-        line('${padRight(labelW >= totalLabel.length ? totalLabel : 'Total', labelW)} '
+        line(
+            '${padRight(labelW >= totalLabel.length ? totalLabel : 'Total', labelW)} '
             '${totalQtyStr.length >= qtyW ? totalQtyStr : padCenter(totalQtyStr, qtyW)}',
             bold: true);
       } else {
@@ -419,9 +536,11 @@ class ThermalPrinterService {
     }
 
     // ── Totals ──
-    twoCol('Subtotal:', '$currency ${AmountFormat.money(invoice.grossSubtotal)}');
+    twoCol(
+        'Subtotal:', '$currency ${AmountFormat.money(invoice.grossSubtotal)}');
     if (invoice.totalDiscount > 0) {
-      twoCol('Discount:', '-$currency ${AmountFormat.money(invoice.taxableDiscount)}');
+      twoCol('Discount:',
+          '-$currency ${AmountFormat.money(invoice.taxableDiscount)}');
     }
     void chargeRow(String label, double amount) => twoCol(
         label.isEmpty ? 'Extra Cost' : label,
@@ -434,7 +553,8 @@ class ThermalPrinterService {
       if (v != null) chargeRow(c.label, v);
     }
     if (invoice.taxMode != TaxMode.none) {
-      twoCol(invoiceTaxLabel(invoice), '$currency ${AmountFormat.money(invoice.tax)}');
+      twoCol(invoiceTaxLabel(invoice),
+          '$currency ${AmountFormat.money(invoice.tax)}');
     }
     for (final c in invoice.additionalCosts) {
       if (invoice.chargeTaxableValue(c) == null) chargeRow(c.label, c.amount);
@@ -460,7 +580,8 @@ class ThermalPrinterService {
     }
     if (settings.showRoundOff) {
       final netTotal = roundNetTotal(invoice.total + effectivePreviousBalance);
-      twoCol('Round off:', '$currency ${AmountFormat.money(netTotal.roundOff)}');
+      twoCol(
+          'Round off:', '$currency ${AmountFormat.money(netTotal.roundOff)}');
       twoCol('NET AMOUNT', '$currency ${AmountFormat.money(netTotal.rounded)}',
           bold: true);
       line(AmountInWords.amount(netTotal.rounded,
@@ -486,10 +607,20 @@ class ThermalPrinterService {
     if (invoice.amountPaid > 0) {
       hr();
       twoCol('Paid:', '$currency ${AmountFormat.money(invoice.amountPaid)}');
+      final methods = {
+        for (final payment in invoice.payments)
+          if (!payment.isWriteOff &&
+              (payment.paymentMethod?.isNotEmpty ?? false))
+            payment.paymentMethod!,
+      };
+      for (final method in methods) {
+        twoCol('Payment method:', method);
+      }
       if (invoice.balanceDue <= 0) {
         twoCol('PAID IN FULL', '', bold: true);
       } else {
-        twoCol('Balance Due', '$currency ${AmountFormat.money(invoice.balanceDue)}',
+        twoCol('Balance Due',
+            '$currency ${AmountFormat.money(invoice.balanceDue)}',
             bold: true);
       }
     }
@@ -523,9 +654,25 @@ class ThermalPrinterService {
     // no way to configure that. Reverse-feed 3 lines first to shrink the
     // net visible gap to ~2 lines. Requires printer support for ESC/POS
     // reverse feed (most auto-cutter printers have it, but not guaranteed).
-    bytes += generator.reverseFeed(3);
-    bytes += generator.cut();
+    if (manualTear) {
+      bytes.addAll(generator.feed(3));
+    } else {
+      bytes.addAll(generator.reverseFeed(3));
+      bytes.addAll(generator.cut());
+    }
     return _stripKanjiCancel(bytes);
+  }
+
+  static Iterable<String> _wrapReceiptText(String value, int width) sync* {
+    for (var line in value.split('\n')) {
+      while (line.length > width) {
+        final space = line.lastIndexOf(' ', width);
+        final end = space > 0 ? space : width;
+        yield line.substring(0, end);
+        line = line.substring(end).trimLeft();
+      }
+      yield line;
+    }
   }
 
   /// The ESC/POS library emits `FS .` (bytes 0x1C 0x2E — "Cancel Kanji
@@ -617,9 +764,9 @@ class _NetworkPrintRowState extends State<_NetworkPrintRow> {
         IconButton(
           icon: _sending
               ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2))
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.send),
           onPressed: _sending ? null : _send,
         ),

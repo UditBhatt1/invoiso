@@ -8,6 +8,7 @@ abstract class PaymentRepository {
     required DateTime datePaid,
     String? paymentMethod,
     String? notes,
+    String? operationId,
   });
   Future<int> addPaymentBatch({
     required List<Invoice> invoices,

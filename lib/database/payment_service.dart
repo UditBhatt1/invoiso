@@ -1,4 +1,6 @@
 import 'package:uuid/uuid.dart';
+import 'package:sqflite/sqflite.dart';
+import 'invoice_service.dart';
 
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/domain/invoice_calculator.dart';
@@ -24,63 +26,81 @@ class PaymentService {
     required DateTime datePaid,
     String? paymentMethod,
     String? notes,
+    String? operationId,
   }) async {
-    // A draft isn't a committed sale — it takes money once finalized.
-    if (invoice.isDraft) {
-      throw StateError('Draft ${invoice.id} cannot take payments; finalize it first');
-    }
     final db = await _dbHelper.database;
-    late InvoicePayment saved;
-
-    await db.transaction((txn) async {
-      // 1. Snapshot: total already paid before this installment
-      final sumResult = await txn.rawQuery(
-        'SELECT COALESCE(SUM(amount_paid), 0.0) AS total FROM invoice_payments WHERE invoice_id = ?',
-        [invoice.id],
-      );
-      final previouslyPaid = (sumResult.first['total'] as num).toDouble();
-
-      // 2. Determine next receipt suffix using MAX to avoid reuse after deletions
-      final suffixResult = await txn.rawQuery(
-        'SELECT receipt_number FROM invoice_payments WHERE invoice_id = ?',
-        [invoice.id],
-      );
-      final receiptNumber = PaymentReceiptNumbers.nextReceiptNumber(
-        invoiceId: invoice.id,
-        existingReceiptNumbers:
-            suffixResult.map((row) => row['receipt_number'] as String?),
-      );
-
-      // 3. Compute tax portion proportionally
-      final taxAmountPaid = invoice.total > 0
-          ? (amountPaid * (invoice.tax / invoice.total))
-          : 0.0;
-
-      // 4. Snapshot: balance remaining after this installment
-      final balanceAfter = InvoiceCalculator.outstanding(
-        total: invoice.total,
-        paid: previouslyPaid + amountPaid,
-      );
-
-      saved = InvoicePayment(
-        id: _uuid.v4(),
-        invoiceId: invoice.id,
-        invoiceNumber: invoice.invoiceNumber ?? invoice.id,
-        receiptNumber: receiptNumber,
+    return db.transaction((txn) => recordInTransaction(txn,
+        invoice: invoice,
         amountPaid: amountPaid,
-        taxAmountPaid: taxAmountPaid,
-        previouslyPaid: previouslyPaid,
-        balanceAfter: balanceAfter,
         datePaid: datePaid,
         paymentMethod: paymentMethod,
         notes: notes,
-      );
+        operationId: operationId));
+  }
 
-      await txn.insert('invoice_payments', saved.toMap());
-      AppLogger.d(_tag, 'Payment added: ${saved.receiptNumber} — ₹$amountPaid');
-    });
-
-    return saved;
+  static Future<InvoicePayment> recordInTransaction(
+    Transaction txn, {
+    required Invoice invoice,
+    required double amountPaid,
+    required DateTime datePaid,
+    String? paymentMethod,
+    String? notes,
+    String? operationId,
+  }) async {
+    if (operationId != null) {
+      final existing = await txn
+          .query('invoice_payments', where: 'id = ?', whereArgs: [operationId]);
+      if (existing.isNotEmpty) {
+        final payment = InvoicePayment.fromMap(existing.single);
+        if (payment.invoiceId != invoice.id ||
+            payment.amountPaid != amountPaid ||
+            payment.paymentMethod != paymentMethod ||
+            payment.notes != notes ||
+            AppDate.dateKey(payment.datePaid) != AppDate.dateKey(datePaid)) {
+          throw StateError('This payment request was already used.');
+        }
+        return payment;
+      }
+    }
+    final savedInvoice =
+        await InvoiceService.getInvoiceById(invoice.id, executor: txn);
+    if (savedInvoice == null ||
+        savedInvoice.isDraft ||
+        savedInvoice.status == 'declined') {
+      throw StateError(
+          'Select an active, finalized invoice before recording a payment.');
+    }
+    final previouslyPaid = savedInvoice.amountPaid + savedInvoice.writtenOff;
+    final outstanding = InvoiceCalculator.outstanding(
+        total: savedInvoice.total, paid: previouslyPaid);
+    if (!amountPaid.isFinite ||
+        amountPaid <= 0 ||
+        amountPaid - outstanding > InvoiceCalculator.moneyEpsilon) {
+      throw StateError(
+          'Enter an amount within the current outstanding balance.');
+    }
+    final receiptNumber = PaymentReceiptNumbers.nextReceiptNumber(
+      invoiceId: invoice.id,
+      existingReceiptNumbers: savedInvoice.payments.map((p) => p.receiptNumber),
+    );
+    final payment = InvoicePayment(
+      id: operationId ?? _uuid.v4(),
+      invoiceId: invoice.id,
+      invoiceNumber: savedInvoice.invoiceNumber ?? invoice.id,
+      receiptNumber: receiptNumber,
+      amountPaid: amountPaid,
+      taxAmountPaid: savedInvoice.total > 0
+          ? amountPaid * (savedInvoice.tax / savedInvoice.total)
+          : 0.0,
+      previouslyPaid: previouslyPaid,
+      balanceAfter: InvoiceCalculator.outstanding(
+          total: savedInvoice.total, paid: previouslyPaid + amountPaid),
+      datePaid: datePaid,
+      paymentMethod: paymentMethod,
+      notes: notes,
+    );
+    await txn.insert('invoice_payments', payment.toMap());
+    return payment;
   }
 
   // ─────────────────────────────────────────────
@@ -96,39 +116,19 @@ class PaymentService {
     int count = 0;
     await db.transaction((txn) async {
       for (final invoice in invoices) {
-        if (invoice.isDraft) continue;
-        final amountPaid = invoice.outstandingBalance;
+        final current =
+            await InvoiceService.getInvoiceById(invoice.id, executor: txn);
+        if (current == null || current.isDraft || current.status == 'declined') {
+          continue;
+        }
+        final amountPaid = current.outstandingBalance;
         if (amountPaid <= InvoiceCalculator.moneyEpsilon) continue;
-
-        final suffixResult = await txn.rawQuery(
-          'SELECT receipt_number FROM invoice_payments WHERE invoice_id = ?',
-          [invoice.id],
-        );
-        final receiptNumber = PaymentReceiptNumbers.nextReceiptNumber(
-          invoiceId: invoice.id,
-          existingReceiptNumbers:
-              suffixResult.map((row) => row['receipt_number'] as String?),
-        );
-
-        final taxAmountPaid = invoice.total > 0
-            ? (amountPaid * (invoice.tax / invoice.total))
-            : 0.0;
-
-        final payment = InvoicePayment(
-          id: _uuid.v4(),
-          invoiceId: invoice.id,
-          invoiceNumber: invoice.invoiceNumber ?? invoice.id,
-          receiptNumber: receiptNumber,
-          amountPaid: amountPaid,
-          taxAmountPaid: taxAmountPaid,
-          previouslyPaid: invoice.amountPaid,
-          balanceAfter: 0.0,
-          datePaid: datePaid,
-          paymentMethod: paymentMethod,
-          notes: notes,
-        );
-
-        await txn.insert('invoice_payments', payment.toMap());
+        await recordInTransaction(txn,
+            invoice: current,
+            amountPaid: amountPaid,
+            datePaid: datePaid,
+            paymentMethod: paymentMethod,
+            notes: notes);
         count++;
       }
     });
@@ -156,46 +156,12 @@ class PaymentService {
         final amountPaid = a.amount;
         if (amountPaid <= InvoiceCalculator.moneyEpsilon) continue;
 
-        final sumResult = await txn.rawQuery(
-          'SELECT COALESCE(SUM(amount_paid), 0.0) AS total FROM invoice_payments WHERE invoice_id = ?',
-          [invoice.id],
-        );
-        final previouslyPaid = (sumResult.first['total'] as num).toDouble();
-
-        final suffixResult = await txn.rawQuery(
-          'SELECT receipt_number FROM invoice_payments WHERE invoice_id = ?',
-          [invoice.id],
-        );
-        final receiptNumber = PaymentReceiptNumbers.nextReceiptNumber(
-          invoiceId: invoice.id,
-          existingReceiptNumbers:
-              suffixResult.map((row) => row['receipt_number'] as String?),
-        );
-
-        final taxAmountPaid = invoice.total > 0
-            ? (amountPaid * (invoice.tax / invoice.total))
-            : 0.0;
-
-        final balanceAfter = InvoiceCalculator.outstanding(
-          total: invoice.total,
-          paid: previouslyPaid + amountPaid,
-        );
-
-        final payment = InvoicePayment(
-          id: _uuid.v4(),
-          invoiceId: invoice.id,
-          invoiceNumber: invoice.invoiceNumber ?? invoice.id,
-          receiptNumber: receiptNumber,
-          amountPaid: amountPaid,
-          taxAmountPaid: taxAmountPaid,
-          previouslyPaid: previouslyPaid,
-          balanceAfter: balanceAfter,
-          datePaid: datePaid,
-          paymentMethod: paymentMethod,
-          notes: notes,
-        );
-
-        await txn.insert('invoice_payments', payment.toMap());
+        final payment = await recordInTransaction(txn,
+            invoice: invoice,
+            amountPaid: amountPaid,
+            datePaid: datePaid,
+            paymentMethod: paymentMethod,
+            notes: notes);
         saved.add(payment);
       }
     });
@@ -205,9 +171,9 @@ class PaymentService {
 
   // ─────────────────────────────────────────────
   // Fetch all payments for an invoice, oldest first
-  static Future<List<InvoicePayment>> getPaymentsForInvoice(
-      String invoiceId) async {
-    final db = await _dbHelper.database;
+  static Future<List<InvoicePayment>> getPaymentsForInvoice(String invoiceId,
+      {DatabaseExecutor? executor}) async {
+    final db = executor ?? await _dbHelper.database;
     final rows = await db.query(
       'invoice_payments',
       where: 'invoice_id = ?',
@@ -219,8 +185,9 @@ class PaymentService {
 
   // ─────────────────────────────────────────────
   // Aggregate: total amount paid for an invoice
-  static Future<double> getTotalPaidForInvoice(String invoiceId) async {
-    final db = await _dbHelper.database;
+  static Future<double> getTotalPaidForInvoice(String invoiceId,
+      {DatabaseExecutor? executor}) async {
+    final db = executor ?? await _dbHelper.database;
     final result = await db.rawQuery(
       'SELECT COALESCE(SUM(amount_paid), 0.0) AS total FROM invoice_payments WHERE invoice_id = ?',
       [invoiceId],

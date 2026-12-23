@@ -1,6 +1,8 @@
 import 'package:invoiso/models/product.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:invoiso/models/product_list_stats.dart';
+import 'package:invoiso/models/stock_transaction.dart';
+import 'package:uuid/uuid.dart';
 import 'database_helper.dart';
 
 class ProductService {
@@ -82,7 +84,8 @@ class ProductService {
     );
   }
 
-  static Future<List<Product>> searchProducts(String query, {String? type}) async {
+  static Future<List<Product>> searchProducts(String query,
+      {String? type}) async {
     final db = await dbHelper.database;
     final typeFilter = (type != null && type != 'both') ? type : null;
     if (query.isEmpty) {
@@ -146,7 +149,8 @@ class ProductService {
   /// Picker search (invoice / purchase bill item search): name, alias,
   /// description, HSN, or SKU (product_metadata) — one SQL query, no
   /// metadata loaded into memory.
-  static (String?, List<Object?>) _pickerWhere(String query, String? typeFilter) {
+  static (String?, List<Object?>) _pickerWhere(
+      String query, String? typeFilter) {
     final parts = <String>[];
     final args = <Object?>[];
     if (query.trim().isNotEmpty) {
@@ -157,7 +161,8 @@ class ProductService {
           .replaceAll('%', r'\%')
           .replaceAll('_', r'\_');
       final q = '%$escaped%';
-      parts.add(r"(LOWER(name) LIKE ? ESCAPE '\' OR LOWER(alias_name) LIKE ? ESCAPE '\' "
+      parts.add(
+          r"(LOWER(name) LIKE ? ESCAPE '\' OR LOWER(alias_name) LIKE ? ESCAPE '\' "
           r"OR LOWER(description) LIKE ? ESCAPE '\' OR LOWER(hsncode) LIKE ? ESCAPE '\' "
           r"OR id IN (SELECT product_id FROM product_metadata WHERE LOWER(sku_code) LIKE ? ESCAPE '\'))");
       args.addAll([q, q, q, q, q]);
@@ -199,18 +204,21 @@ class ProductService {
           r"product_metadata WHERE sku_code LIKE ? ESCAPE '\'))");
       args.addAll(['%$q%', '%$q%', '%$q%', '%$q%']);
     }
-    switch (tab) {
-      case 'product':
-      case 'service':
-        parts.add('$_typeExpr = ?');
-        args.add(tab);
-      case 'low':
-        parts.add(_lowStockWhere);
-      case 'out':
-        parts.add('$_trackedExpr AND $_stockExpr <= 0');
-      case 'expired':
-        parts.add('id IN ($_expiredIdsSql)');
-        args.add(DateTime.now().toIso8601String());
+    // Management lists can combine a selected category with a secondary filter.
+    for (final filter in tab.split('+')) {
+      switch (filter) {
+        case 'product':
+        case 'service':
+          parts.add('$_typeExpr = ?');
+          args.add(filter);
+        case 'low':
+          parts.add(_lowStockWhere);
+        case 'out':
+          parts.add('$_trackedExpr AND $_stockExpr <= 0');
+        case 'expired':
+          parts.add('id IN ($_expiredIdsSql)');
+          args.add(DateTime.now().toIso8601String());
+      }
     }
     return (parts.isEmpty ? null : parts.join(' AND '), args);
   }
@@ -282,7 +290,8 @@ class ProductService {
   static Future<void> deleteProduct(String id) async {
     final db = await dbHelper.database;
     await db.delete('products', where: 'id = ?', whereArgs: [id]);
-    await db.delete('product_metadata', where: 'product_id = ?', whereArgs: [id]);
+    await db
+        .delete('product_metadata', where: 'product_id = ?', whereArgs: [id]);
   }
 
   // ─────────────────────────────────────────────
@@ -301,7 +310,8 @@ class ProductService {
     final db = await dbHelper.database;
     final maps = await db.query('product_metadata');
     return {
-      for (final m in maps) m['product_id'] as String: ProductMetadata.fromMap(m)
+      for (final m in maps)
+        m['product_id'] as String: ProductMetadata.fromMap(m)
     };
   }
 
@@ -318,7 +328,8 @@ class ProductService {
       ),
     );
     return {
-      for (final m in maps) m['product_id'] as String: ProductMetadata.fromMap(m)
+      for (final m in maps)
+        m['product_id'] as String: ProductMetadata.fromMap(m)
     };
   }
 
@@ -337,13 +348,37 @@ class ProductService {
 
   static Future<void> deleteProductMetadata(String productId) async {
     final db = await dbHelper.database;
-    await db.delete('product_metadata', where: 'product_id = ?', whereArgs: [productId]);
+    await db.delete('product_metadata',
+        where: 'product_id = ?', whereArgs: [productId]);
   }
 
   static Future<void> updateProductStock(String id, int newStock) async {
+    if (newStock < 0) throw ArgumentError.value(newStock, 'newStock');
     final db = await dbHelper.database;
-    await db.update('products', {'stock': newStock},
-        where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      final rows = await txn.query('products',
+          columns: ['stock'],
+          where: 'id = ? AND COALESCE(unlimited_stock, 0) = 0',
+          whereArgs: [id]);
+      if (rows.isEmpty) {
+        throw StateError('This product does not have tracked stock.');
+      }
+      final before = (rows.single['stock'] as num?)?.toDouble() ?? 0;
+      if (before == newStock) return;
+      await txn.update('products', {'stock': newStock},
+          where: 'id = ?', whereArgs: [id]);
+      await txn.insert(
+          'stock_transactions',
+          StockTransaction(
+            id: const Uuid().v4(),
+            productId: id,
+            transactionType: 'adjustment',
+            quantityChange: newStock - before,
+            stockBefore: before,
+            stockAfter: newStock.toDouble(),
+            transactionDate: DateTime.now(),
+          ).toMap());
+    });
   }
 
   static Future<void> updatePurchaseInfo(
@@ -404,7 +439,11 @@ class ProductService {
     );
     return [
       for (final r in rows)
-        (id: r['id'] as String, name: r['name'] as String? ?? '', sku: r['sku_code'] as String)
+        (
+          id: r['id'] as String,
+          name: r['name'] as String? ?? '',
+          sku: r['sku_code'] as String
+        )
     ];
   }
 

@@ -269,6 +269,21 @@ void main() {
         200);
   });
 
+  test('failed immediate refund rolls back the credit note, balance and restock', () async {
+    final original = await seedPaidInvoice(stock: 50, qty: 10);
+    final product = original.items.first.product;
+    final note = _creditNote(id: 'refund-failure', original: original,
+      items: [_item(product, 2)], settlement: CreditSettlement.refund);
+    final stockBefore = (await ProductService.getProductById(product.id))!.stock;
+    await expectLater(ReturnService.createCreditNote(
+      creditNote: note, originalInvoice: original,
+      immediateRefund: (amount: note.total + 100, date: note.date, method: 'Cash', notes: null),
+    ), throwsStateError);
+    expect(await InvoiceService.getInvoiceById(note.id), isNull);
+    expect((await ProductService.getProductById(product.id))!.stock, stockBefore);
+    expect(await db.query('customer_credits', where: 'source_id = ?', whereArgs: [note.id]), isEmpty);
+  });
+
   test('refund settlement with immediate full payout drains the credit', () async {
     final original = await seedPaidInvoice(price: 100, qty: 10);
     final cn = _creditNote(

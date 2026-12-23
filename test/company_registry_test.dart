@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:path/path.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -37,6 +38,8 @@ void main() {
   late String anoopFile;
   setUp(() async {
     await DatabaseHelper().close();
+    final mirror = File(await CompanyRegistryService.recoveryMetadataPath);
+    if (mirror.existsSync()) mirror.deleteSync();
     anoopFile = 'anoop_${counter++}.db';
     SharedPreferences.setMockInitialValues({
       'company_registry': jsonEncode([
@@ -57,27 +60,33 @@ void main() {
     });
   });
 
-  test('switching to a company whose file is missing names it from the registry',
-      () async {
-    await CompanyRegistryService.switchToCompany('anoop');
+  Future<void> seed(String fileName) async {
+    final db =
+        await DatabaseHelper().openValidatedFile(join(tmp.path, fileName));
+    await db.close();
+  }
 
-    expect((await CompanyInfoService.getCompanyInfo())!.name, 'ANOOP P');
-    final active = (await CompanyRegistryService.listCompanies())
-        .firstWhere((c) => c.id == 'anoop');
-    expect(active.name, 'ANOOP P');
+  test(
+      'switching to a missing company preserves the selection and does not create a file',
+      () async {
+    await expectLater(
+        CompanyRegistryService.switchToCompany('anoop'), throwsStateError);
+    expect(await CompanyRegistryService.getActiveCompanyId(), defaultCompanyId);
+    expect(File(join(tmp.path, anoopFile)).existsSync(), isFalse);
   });
 
-  test('startup names a missing active company file from the registry',
-      () async {
+  test('startup does not recreate a missing registered company file', () async {
     await CompanyRegistryService.setActiveCompanyId('anoop');
-    DatabaseHelper().setActiveFileNameBeforeFirstOpen(anoopFile);
-    await CompanyRegistryService.nameActiveDbIfMissing();
-
-    expect((await CompanyInfoService.getCompanyInfo())!.name, 'ANOOP P');
+    await CompanyRegistryService.ensureDefaultCompanyRegistered();
+    final file = await CompanyRegistryService.getActiveCompanyDbFileName();
+    DatabaseHelper().setActiveFileNameBeforeFirstOpen(file, allowCreate: false);
+    await expectLater(DatabaseHelper().database, throwsStateError);
+    expect(File(join(tmp.path, anoopFile)).existsSync(), isFalse);
   });
 
   test('picker keeps the registry label while the DB has the placeholder',
       () async {
+    await seed(anoopFile);
     await CompanyRegistryService.switchToCompany('anoop');
     final db = await DatabaseHelper().database;
     await db.update('company_info', {'name': seedCompanyName});
@@ -89,6 +98,7 @@ void main() {
 
   test('picker shows the live name once the company is renamed in its DB',
       () async {
+    await seed(anoopFile);
     await CompanyRegistryService.switchToCompany('anoop');
     final db = await DatabaseHelper().database;
     await db.update('company_info', {'name': 'Anoop Traders'});
@@ -108,7 +118,8 @@ void main() {
     expect(anoop.name, 'ANOOP P');
   });
 
-  test('a missing default company file keeps the seed placeholder', () async {
+  test('an existing default company file keeps the seed placeholder', () async {
+    await seed('default_$counter.db');
     await CompanyRegistryService.switchToCompany(defaultCompanyId);
 
     expect((await CompanyInfoService.getCompanyInfo())!.name, seedCompanyName);

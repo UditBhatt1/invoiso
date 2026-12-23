@@ -39,7 +39,10 @@ void main() {
   });
 
   var n = 0;
-  setUp(() async => DatabaseHelper().switchToFile('live_${n++}.db'));
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await DatabaseHelper().switchToFile('live_${n++}.db');
+  });
 
   String writeJson(String name, Map<String, dynamic> data) {
     final path = join(tmp.path, name);
@@ -151,6 +154,9 @@ void main() {
           if (!(c['pk'] == 1 && c['type'] == 'INTEGER')) c['name'] as String: 'x'
       });
     }
+    final attachment = File(join(InvoiceAttachmentService.companyDir, 'x', 'x'));
+    await attachment.parent.create(recursive: true);
+    await attachment.writeAsBytes([1, 2, 3]);
     final path = writeJson('empty.json', {'settings': <Map<String, dynamic>>[]});
 
     final result = await BackupManager().restoreBackup(backupPath: path);
@@ -201,10 +207,26 @@ void main() {
     return r.filePath!;
   }
 
-  test('no photos: backup stays a bare SQLite file', () async {
+  test('no photos: backup contains a manifest and SQLite snapshot', () async {
     final path = await backup();
-    expect(isZip(path), isFalse);
+    expect(isZip(path), isTrue);
     expect(await BackupManager().verifyBackup(path), isTrue);
+  });
+
+  test('replacement file after preview cannot overwrite live data', () async {
+    final path = await backup();
+    final manager = BackupManager();
+    final fingerprint = await manager.backupFingerprint(path);
+    await manager.previewRestore(path);
+    final live = await DatabaseHelper().database;
+    await live.insert('customers', {'id': 'after-preview', 'name': 'Keep'});
+    await File(path).writeAsBytes([1], mode: FileMode.append);
+    final result = await manager.restoreBackup(
+      backupPath: path, expectedFingerprint: fingerprint);
+    expect(result.success, isFalse);
+    expect(result.message, contains('file changed'));
+    expect(await live.query('customers', where: 'id = ?', whereArgs: ['after-preview']),
+        hasLength(1));
   });
 
   test('photos: zip backup round-trips database rows and files', () async {
@@ -263,7 +285,7 @@ void main() {
     File(evil).writeAsBytesSync(ZipEncoder().encode(archive));
 
     final r = await BackupManager().restoreBackup(backupPath: evil);
-    expect(r.success, isTrue, reason: r.message);
+    expect(r.success, isFalse);
     final dbDir = dirname(DatabaseHelper.path!);
     expect(File(join(dirname(dbDir), 'escape.txt')).existsSync(), isFalse);
     expect(File(join(dbDir, 'escape.txt')).existsSync(), isFalse);

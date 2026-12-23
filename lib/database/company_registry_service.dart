@@ -9,10 +9,17 @@ import 'package:uuid/uuid.dart';
 
 import 'package:invoiso/database/company_info_service.dart';
 import 'package:invoiso/database/database_helper.dart';
+import 'package:invoiso/database/sqlite_snapshot.dart';
+import 'package:invoiso/database/restore_journal.dart';
 import 'package:invoiso/database/invoice_attachment_service.dart';
 import 'package:invoiso/common/setting_key.dart';
 import 'package:invoiso/models/company_profile.dart';
 import 'package:invoiso/utils/machine_id.dart';
+import 'package:invoiso/services/auth/remembered_session.dart';
+
+class CompanySelectionRequired implements Exception {
+  const CompanySelectionRequired();
+}
 
 const defaultCompanyId = 'default';
 const _defaultDbFileName = 'invoice_manager.db';
@@ -29,44 +36,230 @@ String loginUsernamePrefsKey(String companyId) => 'login_username_$companyId';
 /// and this installation's anonymous id. Stored in `shared_preferences`,
 /// entirely separate from any company's own `settings` table.
 class CompanyRegistryService {
+  static Future<void>? _ensuring;
+
+  static Future<void> ensureDefaultCompanyRegistered() =>
+      _ensuring ??= _ensureRegistry().whenComplete(() => _ensuring = null);
+
   static Future<String> _dbDirPath() async {
     final dir = await getApplicationSupportDirectory();
     return dir.path;
   }
 
-  static Future<List<CompanyProfile>> _readRegistry(SharedPreferences prefs) async {
-    final raw = prefs.getString(_registryPrefsKey);
-    if (raw == null || raw.isEmpty) return [];
-    final list = jsonDecode(raw) as List;
-    return list
+  static List<CompanyProfile> _decodeRegistry(Object? raw) {
+    if (raw is! List) throw const FormatException('Invalid company registry.');
+    final companies = raw
         .map((e) => CompanyProfile.fromJson(e as Map<String, dynamic>))
         .toList();
+    final files = <String>{};
+    final ids = <String>{};
+    for (final company in companies) {
+      if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(company.id) ||
+          !RegExp(r'^[A-Za-z0-9_-]+[.]db$').hasMatch(company.dbFileName) ||
+          !ids.add(company.id) ||
+          !files.add(company.dbFileName)) {
+        throw const FormatException(
+            'Invalid or ambiguous company identifiers.');
+      }
+    }
+    return companies;
   }
+
+  static Future<File> _registryCopy() async =>
+      File(join(await _dbDirPath(), 'company_registry.recovery.json'));
+
+  static Future<List<CompanyProfile>> _readRegistry(
+      SharedPreferences prefs) async {
+    final raw = prefs.getString(_registryPrefsKey);
+    if (raw == null || raw.isEmpty) return [];
+    return _decodeRegistry(jsonDecode(raw));
+  }
+
+  static Future<void> _persistRegistry(SharedPreferences prefs,
+      List<CompanyProfile> companies, String? active) async {
+    final entries = companies.map((c) => c.toJson()).toList();
+    final registry = jsonEncode(entries);
+    final metadata = jsonEncode({'companies': entries, 'active': active});
+    final file = await _registryCopy();
+    final unchanged = await file.exists() &&
+        utf8.decode(await file.readAsBytes(), allowMalformed: true) == metadata;
+    final oldRegistry = prefs.get(_registryPrefsKey);
+    final oldActive = prefs.get(_activeCompanyIdPrefsKey);
+    if (unchanged && oldRegistry == registry && oldActive == active) return;
+
+    final temporary =
+        unchanged ? null : File('${file.path}.${const Uuid().v4()}.new');
+    Future<bool> set(String key, String? value) =>
+        value == null ? prefs.remove(key) : prefs.setString(key, value);
+
+    try {
+      await temporary?.writeAsString(metadata, flush: true);
+      if (oldRegistry != registry && !await set(_registryPrefsKey, registry)) {
+        throw StateError('Could not save the company registry.');
+      }
+      if (oldActive != active && !await set(_activeCompanyIdPrefsKey, active)) {
+        throw StateError('Could not save the active company.');
+      }
+      // Commit the startup recovery copy last. A process interrupted earlier
+      // still has the previous recovery copy to reconcile the preferences.
+      await temporary?.rename(file.path);
+    } catch (_) {
+      await set(_registryPrefsKey, oldRegistry is String ? oldRegistry : null);
+      await set(
+          _activeCompanyIdPrefsKey, oldActive is String ? oldActive : null);
+      rethrow;
+    } finally {
+      if (temporary != null && await temporary.exists()) {
+        await temporary.delete();
+      }
+    }
+  }
+
+  static Future<String> get recoveryMetadataPath async =>
+      (await _registryCopy()).path;
 
   static Future<void> _writeRegistry(
-      SharedPreferences prefs, List<CompanyProfile> companies) async {
-    final raw = jsonEncode(companies.map((c) => c.toJson()).toList());
-    await prefs.setString(_registryPrefsKey, raw);
+          SharedPreferences prefs, List<CompanyProfile> companies) =>
+      _persistRegistry(
+          prefs, companies, prefs.getString(_activeCompanyIdPrefsKey));
+
+  /// Locate the selected company before any settings or authentication read.
+  static Future<void> _ensureRegistry() async {
+    await RestoreJournal.recover(await _dbDirPath());
+    final prefs = await SharedPreferences.getInstance();
+    List<CompanyProfile> companies = [];
+    String? active;
+    final hadMetadata = prefs.containsKey(_registryPrefsKey) ||
+        prefs.containsKey(_activeCompanyIdPrefsKey);
+    try {
+      active = prefs.getString(_activeCompanyIdPrefsKey);
+      companies = await _readRegistry(prefs);
+    } catch (_) {
+      // Reconcile using the app-private recovery copy or explicit selection.
+    }
+    final copy = await _registryCopy();
+    final hadCopy = await copy.exists();
+    if (hadCopy) {
+      try {
+        final saved =
+            jsonDecode(await copy.readAsString()) as Map<String, dynamic>;
+        final recovered = _decodeRegistry(saved['companies']);
+        final selected = saved['active'] as String?;
+        if (recovered.any((company) => company.id == selected)) {
+          companies = recovered;
+          active = selected;
+        }
+      } catch (_) {
+        // An unreadable mirror never authorizes a new blank database.
+      }
+    }
+    if (companies.any((company) => company.id == active)) {
+      await _persistRegistry(prefs, companies, active);
+      return;
+    }
+
+    final files = await _recoveryFiles();
+    final dir = Directory(await _dbDirPath());
+    final hasSidecars = await dir.exists() &&
+        await dir.list(followLinks: false).any((file) =>
+            RegExp(r'[.]db-(wal|journal|shm)$').hasMatch(basename(file.path)));
+    if (companies.isEmpty &&
+        ((!hadMetadata && !hadCopy && files.isEmpty && !hasSidecars) ||
+            (!hadMetadata &&
+                !hadCopy &&
+                files.length == 1 &&
+                files.single == _defaultDbFileName))) {
+      final target = join(await _dbDirPath(), _defaultDbFileName);
+      if (!await File(target).exists()) {
+        final newDb = await DatabaseHelper().openValidatedFile(target);
+        await newDb.close();
+      }
+      final profile = CompanyProfile(
+        id: defaultCompanyId,
+        name: await _readDefaultCompanyName() ?? 'My Company',
+        dbFileName: _defaultDbFileName,
+        createdAt: DateTime.now(),
+      );
+      await _persistRegistry(prefs, [profile], defaultCompanyId);
+      return;
+    }
+    throw const CompanySelectionRequired();
   }
 
-  /// Call once at startup, before anything reads "active company". Seeds a
-  /// single registry entry pointing at the existing default database file so
-  /// the migration is invisible to installs that predate multi-company
-  /// support — no file is moved or renamed.
-  static Future<void> ensureDefaultCompanyRegistered() async {
-    final prefs = await SharedPreferences.getInstance();
-    final existing = await _readRegistry(prefs);
-    if (existing.isNotEmpty) return;
+  static Future<List<String>> _recoveryFiles() async {
+    final dir = Directory(await _dbDirPath());
+    if (!await dir.exists()) return [];
+    return [
+      await for (final entity in dir.list(followLinks: false))
+        if (entity is File &&
+            RegExp(r'^[A-Za-z0-9_-]+[.]db$').hasMatch(basename(entity.path)))
+          basename(entity.path),
+    ]..sort();
+  }
 
-    final name = await _readDefaultCompanyName() ?? 'My Company';
-    final profile = CompanyProfile(
-      id: defaultCompanyId,
-      name: name,
-      dbFileName: _defaultDbFileName,
-      createdAt: DateTime.now(),
-    );
-    await _writeRegistry(prefs, [profile]);
-    await prefs.setString(_activeCompanyIdPrefsKey, defaultCompanyId);
+  static Future<List<CompanyProfile>> recoveryCandidates() async {
+    final prefs = await SharedPreferences.getInstance();
+    var known = <CompanyProfile>[];
+    try {
+      known = await _readRegistry(prefs);
+    } catch (_) {}
+    final dir = await _dbDirPath();
+    final candidates = <CompanyProfile>[];
+    for (final name in await _recoveryFiles()) {
+      final path = join(dir, name);
+      try {
+        await SqliteSnapshot.validate(path,
+            maxVersion: DatabaseHelper().dbVersion);
+        final registered = known.where((c) => c.dbFileName == name).firstOrNull;
+        if (registered != null) {
+          candidates.add(registered);
+          continue;
+        }
+        final id = name == _defaultDbFileName
+            ? defaultCompanyId
+            : RegExp(r'^invoice_manager_([a-f0-9-]{36})[.]db$')
+                .firstMatch(name)
+                ?.group(1);
+        if (id == null) continue;
+        final db =
+            await openDatabase(path, readOnly: true, singleInstance: false);
+        try {
+          final rows =
+              await db.query('company_info', columns: ['name'], limit: 1);
+          candidates.add(CompanyProfile(
+              id: id,
+              dbFileName: name,
+              name: rows.firstOrNull?['name']?.toString() ?? name,
+              createdAt: await File(path).lastModified()));
+        } finally {
+          await db.close();
+        }
+      } catch (_) {
+        // Preserve rejected files for manual recovery.
+      }
+    }
+    return candidates;
+  }
+
+  static Future<void> selectRecoveryCompany(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    final candidates = await recoveryCandidates();
+    if (!candidates.any((entry) => entry.id == id)) {
+      throw StateError('That company database is unavailable.');
+    }
+    var known = <CompanyProfile>[];
+    try {
+      known = await _readRegistry(prefs);
+    } catch (_) {}
+    if (Platform.isAndroid) await RememberedSession.instance.clear();
+    await _persistRegistry(
+        prefs,
+        [
+          ...known,
+          for (final candidate in candidates)
+            if (!known.any((entry) => entry.id == candidate.id)) candidate,
+        ],
+        id);
   }
 
   /// Reads `company_info.name` from the default company's file via a
@@ -139,7 +332,11 @@ class CompanyRegistryService {
 
   static Future<void> setActiveCompanyId(String id) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_activeCompanyIdPrefsKey, id);
+    final companies = await _readRegistry(prefs);
+    if (!companies.any((company) => company.id == id)) {
+      throw ArgumentError('Unknown company id.');
+    }
+    await _persistRegistry(prefs, companies, id);
   }
 
   /// Registers a new company and its own database file. Does not switch to
@@ -154,6 +351,14 @@ class CompanyRegistryService {
       dbFileName: 'invoice_manager_$id.db',
       createdAt: DateTime.now(),
     );
+    final path = join(await _dbDirPath(), profile.dbFileName);
+    final db = await DatabaseHelper().openValidatedFile(path);
+    try {
+      await db.update('company_info', {'name': name},
+          where: 'name = ?', whereArgs: [seedCompanyName]);
+    } finally {
+      await db.close();
+    }
     await _writeRegistry(prefs, [...companies, profile]);
     return profile;
   }
@@ -187,7 +392,8 @@ class CompanyRegistryService {
     if (target == null) return;
 
     await _writeRegistry(prefs, [
-      for (final c in companies) if (c.id != id) c,
+      for (final c in companies)
+        if (c.id != id) c,
     ]);
     await prefs.remove(loginUsernamePrefsKey(id));
 
@@ -209,44 +415,31 @@ class CompanyRegistryService {
     if (profile == null) {
       throw ArgumentError('Unknown company id: $id');
     }
-    await _nameDbIfMissing(
-        profile, () => DatabaseHelper().switchToFile(profile.dbFileName));
-    await prefs.setString(_activeCompanyIdPrefsKey, id);
+    final previous = companies
+        .where((c) => c.id == prefs.getString(_activeCompanyIdPrefsKey))
+        .firstOrNull;
+    if (Platform.isAndroid && previous?.id != id) {
+      await RememberedSession.instance.clear();
+    }
+    await DatabaseHelper().switchToFile(profile.dbFileName, allowCreate: false);
+    try {
+      await _persistRegistry(prefs, companies, id);
+    } catch (_) {
+      if (previous != null) {
+        await DatabaseHelper()
+            .switchToFile(previous.dbFileName, allowCreate: false);
+      }
+      rethrow;
+    }
   }
 
-  /// Startup counterpart of the check in [switchToCompany] — call after
-  /// pointing `DatabaseHelper` at the active file, before anything opens it.
-  static Future<void> nameActiveDbIfMissing() async {
-    final prefs = await SharedPreferences.getInstance();
-    final companies = await _readRegistry(prefs);
-    final activeId = prefs.getString(_activeCompanyIdPrefsKey);
-    final profile = companies.where((c) => c.id == activeId).firstOrNull;
-    if (profile == null) return;
-    await _nameDbIfMissing(profile, () => DatabaseHelper().database);
-  }
-
-  /// A company file deleted outside the app is recreated empty by
-  /// `_createDB`, carrying the seed placeholder name — give it the registry
-  /// label instead. The default company is skipped: its file is legitimately
-  /// missing on a true first run, where the placeholder is expected.
-  static Future<void> _nameDbIfMissing(
-      CompanyProfile profile, Future<Database> Function() open) async {
-    final existed =
-        await File(join(await _dbDirPath(), profile.dbFileName)).exists();
-    final db = await open();
-    if (existed || profile.id == defaultCompanyId) return;
-    await db.update('company_info', {'name': profile.name},
-        where: 'name = ?', whereArgs: [seedCompanyName]);
-  }
-
-  /// The active company's own file name, for pointing `DatabaseHelper` at
-  /// the right file before it's opened for the very first time at startup.
   static Future<String> getActiveCompanyDbFileName() async {
     final prefs = await SharedPreferences.getInstance();
     final companies = await _readRegistry(prefs);
     final activeId = prefs.getString(_activeCompanyIdPrefsKey);
     final profile = companies.where((c) => c.id == activeId).firstOrNull;
-    return profile?.dbFileName ?? _defaultDbFileName;
+    if (profile == null) throw const CompanySelectionRequired();
+    return profile.dbFileName;
   }
 
   /// Unique identifier for this installation — device-level, so it stays

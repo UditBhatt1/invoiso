@@ -2,8 +2,8 @@ import 'package:invoiso/models/invoice.dart';
 import 'package:invoiso/models/invoice_list_filter.dart';
 
 abstract class InvoiceRepository {
-  Future<void> insertInvoice(Invoice invoice);
-  Future<void> updateInvoice(Invoice invoice);
+  Future<void> insertInvoice(Invoice invoice, {InitialInvoicePayment? payment});
+  Future<void> updateInvoice(Invoice invoice, {InitialInvoicePayment? payment});
   Future<double> getPreviousBalanceDueForInvoice(Invoice invoice);
   Future<double> getPreviousBalanceDueForCustomer({
     required String customerId,

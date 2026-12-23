@@ -8,7 +8,6 @@ import 'package:invoiso/common/common.dart';
 import 'package:invoiso/database/database_helper.dart';
 import 'package:invoiso/database/invoice_service.dart';
 import 'package:invoiso/database/payment_service.dart';
-import 'package:invoiso/database/product_service.dart';
 import 'package:invoiso/domain/invoice_calculator.dart';
 import 'package:invoiso/domain/payment_receipt_numbers.dart';
 import 'package:invoiso/models/additional_cost.dart';
@@ -50,53 +49,76 @@ class ReturnService {
     final total = creditNote.total;
 
     await db.transaction((txn) async {
+      final originalId = creditNote.originalInvoiceId ?? originalInvoice?.id;
+      final original = originalId == null
+          ? null
+          : await InvoiceService.getInvoiceById(originalId, executor: txn);
+      if (originalId != null &&
+          (original == null ||
+              original.isDraft ||
+              original.status == 'declined')) {
+        throw StateError('The original sale is unavailable.');
+      }
+      if (original != null) {
+        final returned = await getReturnedQtyByLine(original.id, executor: txn);
+        final remaining = <String, double>{};
+        for (final item in original.items) {
+          final id = item.product.id;
+          remaining[id] = (remaining[id] ?? 0) + item.quantity;
+        }
+        for (final item in creditNote.items) {
+          final id = item.product.id;
+          final left = (remaining[id] ?? 0) - item.quantity;
+          if (!item.quantity.isFinite ||
+              item.quantity <= 0 ||
+              left < (returned[id] ?? 0) - _eps) {
+            throw StateError(
+                'The return exceeds the quantity still available on the sale.');
+          }
+          remaining[id] = left;
+        }
+      }
       if (replaceDraft) await _deleteDraftRow(txn, creditNote.id);
+      await InvoiceService.checkDocumentNumber(txn, creditNote);
       await txn.insert('invoices', _invoiceRow(creditNote));
       for (final item in creditNote.items) {
         await txn.insert('invoice_items', _itemRow(item, creditNote.id));
       }
+
+      switch (settlement) {
+        case CreditSettlement.reduceInvoice:
+          final applied = original == null
+              ? 0.0
+              : math.min(total, original.outstandingBalance);
+          if (original != null && applied > _eps) {
+            await PaymentService.recordInTransaction(txn,
+                invoice: original,
+                amountPaid: applied,
+                datePaid: creditNote.date,
+                paymentMethod: 'Credit Note',
+                notes: _creditNoteRef(creditNote));
+          }
+          if (total - applied > _eps) {
+            await _insertCredit(txn, creditNote, total - applied);
+          }
+        case CreditSettlement.customerCredit:
+          await _insertCredit(txn, creditNote, total);
+        case CreditSettlement.refund:
+          await _insertCredit(txn, creditNote, total);
+          if (immediateRefund != null && immediateRefund.amount > _eps) {
+            await _recordRefund(txn,
+                creditNote: creditNote,
+                amount: immediateRefund.amount,
+                method: immediateRefund.method,
+                date: immediateRefund.date,
+                notes: immediateRefund.notes);
+          }
+        case null:
+          break;
+      }
+
+      await _restock(txn, creditNote, direction: 1);
     });
-
-    // Settlement — each step is self-contained, run after the row is committed
-    // (same shape as InvoiceService doing stock outside its insert txn).
-    switch (settlement) {
-      case CreditSettlement.reduceInvoice:
-        final applied = originalInvoice == null
-            ? 0.0
-            : math.min(total, originalInvoice.outstandingBalance);
-        if (originalInvoice != null && applied > _eps) {
-          await PaymentService.addPayment(
-            invoice: originalInvoice,
-            amountPaid: applied,
-            datePaid: creditNote.date,
-            paymentMethod: 'Credit Note',
-            notes: _creditNoteRef(creditNote),
-          );
-        }
-        if (total - applied > _eps) {
-          await _insertCredit(db, creditNote, total - applied);
-        }
-        break;
-      case CreditSettlement.customerCredit:
-        await _insertCredit(db, creditNote, total);
-        break;
-      case CreditSettlement.refund:
-        await _insertCredit(db, creditNote, total);
-        if (immediateRefund != null && immediateRefund.amount > _eps) {
-          await recordRefund(
-            creditNote: creditNote,
-            amount: immediateRefund.amount,
-            method: immediateRefund.method,
-            date: immediateRefund.date,
-            notes: immediateRefund.notes,
-          );
-        }
-        break;
-      case null:
-        break;
-    }
-
-    await _restock(creditNote, direction: 1);
     AppLogger.d(
         _tag, 'Credit note ${creditNote.invoiceNumber} (${settlement?.key})');
   }
@@ -114,6 +136,7 @@ class ReturnService {
     final db = await _dbHelper.database;
     await db.transaction((txn) async {
       if (replaceDraft) await _deleteDraftRow(txn, debitNote.id);
+      await InvoiceService.checkDocumentNumber(txn, debitNote);
       await txn.insert('invoices', _invoiceRow(debitNote));
       for (final item in debitNote.items) {
         await txn.insert('invoice_items', _itemRow(item, debitNote.id));
@@ -133,55 +156,64 @@ class ReturnService {
     String? method,
     String? notes,
   }) async {
-    if (amount <= _eps) {
+    final db = await _dbHelper.database;
+    return db.transaction((txn) => _recordRefund(txn,
+        creditNote: creditNote,
+        amount: amount,
+        date: date,
+        method: method,
+        notes: notes));
+  }
+
+  static Future<Refund> _recordRefund(
+    Transaction txn, {
+    required Invoice creditNote,
+    required double amount,
+    required DateTime date,
+    String? method,
+    String? notes,
+  }) async {
+    if (!amount.isFinite || amount <= _eps) {
       throw ArgumentError.value(amount, 'amount', 'must be positive');
     }
-    final db = await _dbHelper.database;
-    late Refund saved;
+    final creditRows = await txn.query('customer_credits',
+        where: 'source_id = ?',
+        whereArgs: [creditNote.id],
+        orderBy: 'created_at ASC, rowid ASC');
+    final remaining = creditRows.fold<double>(0.0, (s, r) => s + _free(r));
+    if (amount > remaining + _eps) {
+      throw StateError(
+          'Refund $amount exceeds available credit $remaining for credit note ${creditNote.id}');
+    }
 
-    await db.transaction((txn) async {
-      final creditRows = await txn.query('customer_credits',
-          where: 'source_id = ?',
-          whereArgs: [creditNote.id],
-          orderBy: 'created_at ASC, rowid ASC');
-      final remaining = creditRows.fold<double>(
-          0.0, (s, r) => s + _free(r));
-      if (amount > remaining + _eps) {
-        throw StateError(
-            'Refund $amount exceeds available credit $remaining for credit note ${creditNote.id}');
-      }
+    await _consume(txn, creditRows, amount);
 
-      await _consume(txn, creditRows, amount);
+    final existing = await txn.rawQuery(
+      'SELECT receipt_number FROM refunds WHERE credit_note_id = ?',
+      [creditNote.id],
+    );
+    final receiptNumber = PaymentReceiptNumbers.nextReceiptNumber(
+      invoiceId: creditNote.id,
+      existingReceiptNumbers:
+          existing.map((r) => r['receipt_number'] as String?),
+    );
 
-      final existing = await txn.rawQuery(
-        'SELECT receipt_number FROM refunds WHERE credit_note_id = ?',
-        [creditNote.id],
-      );
-      final receiptNumber = PaymentReceiptNumbers.nextReceiptNumber(
-        invoiceId: creditNote.id,
-        existingReceiptNumbers:
-            existing.map((r) => r['receipt_number'] as String?),
-      );
+    final taxAmount = creditNote.total > _eps
+        ? amount * (creditNote.tax / creditNote.total)
+        : 0.0;
 
-      final taxAmount = creditNote.total > _eps
-          ? amount * (creditNote.tax / creditNote.total)
-          : 0.0;
-
-      saved = Refund(
-        id: _uuid.v4(),
-        creditNoteId: creditNote.id,
-        creditNoteNumber: creditNote.invoiceNumber ?? creditNote.id,
-        receiptNumber: receiptNumber,
-        amount: amount,
-        taxAmount: taxAmount,
-        refundMethod: method,
-        dateRefunded: date,
-        notes: notes,
-      );
-      await txn.insert('refunds', saved.toMap());
-    });
-
-    AppLogger.d(_tag, 'Refund ${saved.receiptNumber} — $amount');
+    final saved = Refund(
+      id: _uuid.v4(),
+      creditNoteId: creditNote.id,
+      creditNoteNumber: creditNote.invoiceNumber ?? creditNote.id,
+      receiptNumber: receiptNumber,
+      amount: amount,
+      taxAmount: taxAmount,
+      refundMethod: method,
+      dateRefunded: date,
+      notes: notes,
+    );
+    await txn.insert('refunds', saved.toMap());
     return saved;
   }
 
@@ -211,34 +243,37 @@ class ReturnService {
     required Invoice invoice,
     required double amount,
   }) async {
+    if (!amount.isFinite) throw ArgumentError.value(amount, 'amount');
     if (amount <= _eps) return 0.0;
     final db = await _dbHelper.database;
-    double consumed = 0.0;
-
-    await db.transaction((txn) async {
+    return db.transaction((txn) async {
+      final current =
+          await InvoiceService.getInvoiceById(invoice.id, executor: txn);
+      if (current == null || current.isDraft || current.status == 'declined') {
+        throw StateError('The invoice is unavailable.');
+      }
       final rows = await txn.query(
         'customer_credits',
         where:
-            '${_customerWhere(invoice.customer.id, invoice.customer.name)} AND currency_code = ? AND $_liveSource',
+            '${_customerWhere(current.customer.id, current.customer.name)} AND currency_code = ? AND $_liveSource',
         whereArgs: [
-          ..._customerArgs(invoice.customer.id, invoice.customer.name),
-          invoice.currencyCode,
+          ..._customerArgs(current.customer.id, current.customer.name),
+          current.currencyCode,
         ],
         orderBy: 'created_at ASC, rowid ASC',
       );
-      consumed = await _consume(txn, rows, amount);
+      final consumed = await _consume(
+          txn, rows, math.min(amount, current.outstandingBalance));
+      if (consumed > _eps) {
+        await PaymentService.recordInTransaction(txn,
+            invoice: current,
+            amountPaid: consumed,
+            datePaid: current.date,
+            paymentMethod: 'Customer Credit',
+            notes: 'Applied from credit note(s)');
+      }
+      return consumed;
     });
-
-    if (consumed > _eps) {
-      await PaymentService.addPayment(
-        invoice: invoice,
-        amountPaid: consumed,
-        datePaid: invoice.date,
-        paymentMethod: 'Customer Credit',
-        notes: 'Applied from credit note(s)',
-      );
-    }
-    return consumed;
   }
 
   // ─────────────────────────────────────────────────────────────────────
@@ -248,38 +283,41 @@ class ReturnService {
   // ─────────────────────────────────────────────────────────────────────
   static Future<void> voidCreditNote(String creditNoteId) async {
     final db = await _dbHelper.database;
-    final cn = await InvoiceService.getInvoiceById(creditNoteId);
-    if (cn == null) throw StateError('Credit note $creditNoteId not found');
-    // A draft never settled or restocked — nothing to reverse.
-    if (cn.isDraft) {
-      await db.update('invoices', {'deleted_at': DateTime.now().toIso8601String()},
-          where: 'id = ?', whereArgs: [creditNoteId]);
-      return;
-    }
-
-    final credits = await db.query('customer_credits',
-        where: 'source_id = ?', whereArgs: [creditNoteId]);
-    final applied = credits.fold<double>(
-        0.0, (s, r) => s + (r['applied_amount'] as num).toDouble());
-    final refunded = ((await db.rawQuery(
-      'SELECT COALESCE(SUM(amount), 0.0) AS t FROM refunds WHERE credit_note_id = ?',
-      [creditNoteId],
-    ))
-            .first['t'] as num)
-        .toDouble();
-    if (applied - refunded > _eps) {
-      throw StateError(
-          'Cannot void: some of this credit note has already been applied to an invoice');
-    }
-    // Paid-out cash can't be un-recorded — void would erase the refund rows.
-    if (refunded > _eps) {
-      throw StateError(
-          'Cannot void: a refund was already paid against this credit note');
-    }
-
-    await _restock(cn, direction: -1);
-
     await db.transaction((txn) async {
+      final cn =
+          await InvoiceService.getInvoiceById(creditNoteId, executor: txn);
+      if (cn == null || cn.type != 'Credit Note') {
+        throw StateError('Credit note $creditNoteId not found');
+      }
+      // A draft never settled or restocked — nothing to reverse.
+      if (cn.isDraft) {
+        await txn.update(
+            'invoices', {'deleted_at': DateTime.now().toIso8601String()},
+            where: 'id = ?', whereArgs: [creditNoteId]);
+        return;
+      }
+
+      final credits = await txn.query('customer_credits',
+          where: 'source_id = ?', whereArgs: [creditNoteId]);
+      final applied = credits.fold<double>(
+          0.0, (s, r) => s + (r['applied_amount'] as num).toDouble());
+      final refunded = ((await txn.rawQuery(
+        'SELECT COALESCE(SUM(amount), 0.0) AS t FROM refunds WHERE credit_note_id = ?',
+        [creditNoteId],
+      ))
+              .first['t'] as num)
+          .toDouble();
+      if (applied - refunded > _eps) {
+        throw StateError(
+            'Cannot void: some of this credit note has already been applied to an invoice');
+      }
+      // Paid-out cash can't be un-recorded — void would erase the refund rows.
+      if (refunded > _eps) {
+        throw StateError(
+            'Cannot void: a refund was already paid against this credit note');
+      }
+
+      await _restock(txn, cn, direction: -1);
       await txn.delete('refunds',
           where: 'credit_note_id = ?', whereArgs: [creditNoteId]);
       await txn.delete('customer_credits',
@@ -300,7 +338,7 @@ class ReturnService {
         whereArgs: [creditNoteId],
       );
     });
-    AppLogger.d(_tag, 'Credit note ${cn.invoiceNumber} voided');
+    AppLogger.d(_tag, 'Credit note voided');
   }
 
   // ─────────────────────────────────────────────────────────────────────
@@ -335,7 +373,8 @@ class ReturnService {
     final rows = await db.query(
       'invoices',
       columns: ['id', 'original_invoice_id'],
-      where: "original_invoice_id IN (${List.filled(invoiceIds.length, '?').join(',')}) "
+      where:
+          "original_invoice_id IN (${List.filled(invoiceIds.length, '?').join(',')}) "
           "AND type IN ('Credit Note', 'Debit Note') AND deleted_at IS NULL "
           "AND is_draft = 0",
       whereArgs: invoiceIds,
@@ -354,8 +393,9 @@ class ReturnService {
   /// Cumulative returned quantity per product across every credit note raised
   /// against [originalInvoiceId] — caps how much more a line can be returned.
   static Future<Map<String, double>> getReturnedQtyByLine(
-      String originalInvoiceId) async {
-    final db = await _dbHelper.database;
+      String originalInvoiceId,
+      {DatabaseExecutor? executor}) async {
+    final db = executor ?? await _dbHelper.database;
     final rows = await db.rawQuery('''
       SELECT ii.product_id AS pid, COALESCE(SUM(ii.quantity), 0.0) AS q
       FROM invoice_items ii
@@ -452,7 +492,8 @@ class ReturnService {
 
   static Future<void> _deleteDraftRow(DatabaseExecutor txn, String id) async {
     await txn.delete('invoice_items', where: 'invoice_id = ?', whereArgs: [id]);
-    await txn.delete('invoices', where: 'id = ? AND is_draft = 1', whereArgs: [id]);
+    await txn
+        .delete('invoices', where: 'id = ? AND is_draft = 1', whereArgs: [id]);
   }
 
   static String _creditNoteRef(Invoice cn) =>
@@ -503,20 +544,20 @@ class ReturnService {
 
   /// Add ([direction] 1) or remove ([direction] -1) returned quantity from
   /// sellable stock for every restocked line. Skips unlimited-stock products.
-  static Future<void> _restock(Invoice cn, {required int direction}) async {
+  static Future<void> _restock(Transaction txn, Invoice cn,
+      {required int direction}) async {
     for (final item in cn.items) {
       if (!item.restocked) continue;
-      final p = await ProductService.getProductById(item.product.id);
-      if (p == null || p.unlimitedStock) continue;
-      await ProductService.updateProductStock(
-          p.id, p.stock + direction * item.quantity.round());
+      await txn.rawUpdate(
+          'UPDATE products SET stock = COALESCE(stock, 0) + ? '
+          'WHERE id = ? AND COALESCE(unlimited_stock, 0) = 0',
+          [direction * item.quantity.round(), item.product.id]);
     }
   }
 
-  static String _customerWhere(String id, String name) =>
-      id.trim().isNotEmpty
-          ? 'customer_id = ?'
-          : "(customer_id IS NULL OR customer_id = '') AND customer_name = ?";
+  static String _customerWhere(String id, String name) => id.trim().isNotEmpty
+      ? 'customer_id = ?'
+      : "(customer_id IS NULL OR customer_id = '') AND customer_name = ?";
 
   static List<Object?> _customerArgs(String id, String name) =>
       id.trim().isNotEmpty ? [id.trim()] : [name.trim()];
@@ -595,9 +636,8 @@ class ReturnService {
         'product_unit': item.product.unit,
         'unit': item.unit,
         'description': item.description,
-        'line_metadata': item.metadata == null
-            ? null
-            : jsonEncode(item.metadata!.toMap()),
+        'line_metadata':
+            item.metadata == null ? null : jsonEncode(item.metadata!.toMap()),
         'restocked': item.restocked ? 1 : 0,
       };
 }

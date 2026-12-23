@@ -57,14 +57,22 @@ pw.Page buildThermalTemplate(
   bool showFssai = true,
   Map<String, String> columnLabels = const {},
 }) {
-  const double bodyFs = 6;
-  const double smallFs = 5.5;
+  final is58 = pageSize == PageSize.thermal58;
+  final double bodyFs = is58 ? 7 : 6;
+  final double smallFs = is58 ? 6.5 : 5.5;
   const double boldFs = 6;
   const double titleFs = 8.5;
 
-  final is58 = pageSize == PageSize.thermal58;
-  final useDetailedLayout = itemLayout == 'detailed';
-  final totalColumnWidth = is58 ? 28.0 : 40.0;
+  final totalColumnWidth = is58 ? 30.0 : 40.0;
+  final showItemTax = invoice.taxMode == TaxMode.perItem && showTaxColumn;
+  final useDetailedLayout = itemLayout == 'detailed' ||
+      (is58 && showQuantity && showItemTax);
+
+  final paymentMethods = {
+    for (final payment in invoice.payments)
+      if (!payment.isWriteOff && (payment.paymentMethod?.isNotEmpty ?? false))
+        payment.paymentMethod!,
+  };
 
   var totalQuantity = 0.0;
 
@@ -79,14 +87,14 @@ pw.Page buildThermalTemplate(
       );
 
   pw.Widget centerText(String text,
-      {double fontSize = bodyFs,
+      {double? fontSize,
       bool bold = false,
       PdfColor color = PdfColors.black}) {
     return pw.Center(
       child: pw.Text(
         text,
         style: pw.TextStyle(
-          fontSize: fontSize,
+          fontSize: fontSize ?? bodyFs,
           fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
           color: color,
         ),
@@ -121,20 +129,28 @@ pw.Page buildThermalTemplate(
     });
   }
 
-  pw.Widget labelValue(String label, String value, {double fontSize = bodyFs,bool valueIsBold = false}) {
+  pw.Widget labelValue(String label, String value,
+      {double? fontSize, bool valueIsBold = false}) {
+    final size = fontSize ?? bodyFs;
     return pw.Row(
-      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        pw.Text(label,
-            style: pw.TextStyle(fontSize: fontSize, color: PdfColors.grey800)),
-        pw.Text(value,
-            style: pw.TextStyle(
-                fontSize: fontSize, fontWeight: valueIsBold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+        pw.Expanded(
+          child: pw.Text(label,
+              style: pw.TextStyle(fontSize: size, color: PdfColors.grey800)),
+        ),
+        pw.SizedBox(width: 4),
+        pw.Flexible(
+          child: pw.Text(value,
+              textAlign: pw.TextAlign.right,
+              style: pw.TextStyle(
+                  fontSize: size,
+                  fontWeight: valueIsBold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+        ),
       ],
     );
   }
 
-  final showItemTax = invoice.taxMode == TaxMode.perItem && showTaxColumn;
   final qtyLabel = invoice.quantityLabel?.isNotEmpty == true
       ? invoice.quantityLabel!
       : 'Qty';
@@ -147,7 +163,7 @@ pw.Page buildThermalTemplate(
       ? pw.Padding(
           padding: pw.EdgeInsets.only(left: indent),
           child: pw.Text('$hsnLabel: $hsn',
-              style: const pw.TextStyle(
+              style: pw.TextStyle(
                   fontSize: smallFs, color: PdfColors.grey700)),
         )
       : null;
@@ -176,7 +192,7 @@ pw.Page buildThermalTemplate(
                   pw.SizedBox(
                     width: 12,
                     child: pw.Text('${i + 1}',
-                        style: const pw.TextStyle(fontSize: smallFs)),
+                        style: pw.TextStyle(fontSize: smallFs)),
                   ),
                   pw.Expanded(
                     child: pw.Text(item.product.displayName(showAliasName),
@@ -188,26 +204,19 @@ pw.Page buildThermalTemplate(
               ),
               pw.Padding(
                 padding: pw.EdgeInsets.only(left: detailIndent),
-                child: pw.Row(
+                child: pw.Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
                   children: [
-                    if (showQuantity) ...[
-                      pw.Text('$qtyLabel:$qty',
-                          style: const pw.TextStyle(fontSize: smallFs)),
-                      pw.SizedBox(width: 4),
-                    ],
-                    pw.Expanded(
-                      child: pw.Text('${columnLabels['price'] ?? 'Rate'}:$rate',
-                          style: const pw.TextStyle(fontSize: smallFs)),
-                    ),
-                    if (showItemTax) ...[
+                    if (showQuantity)
+                      pw.Text('$qtyLabel: $qty', style: pw.TextStyle(fontSize: smallFs)),
+                    pw.Text('${columnLabels['price'] ?? 'Rate'}: $rate',
+                        style: pw.TextStyle(fontSize: smallFs)),
+                    if (showItemTax)
                       pw.Text('${AppFormatters.formatTaxRate(item.product.tax_rate)}%',
-                          style: const pw.TextStyle(fontSize: smallFs)),
-                      pw.SizedBox(width: 4),
-                    ],
-                    pw.Text(total,
-                        style: pw.TextStyle(
-                            fontSize: smallFs,
-                            fontWeight: pw.FontWeight.bold)),
+                          style: pw.TextStyle(fontSize: smallFs)),
+                    pw.Text('${columnLabels['total'] ?? 'Total'}: $total',
+                        style: pw.TextStyle(fontSize: smallFs, fontWeight: pw.FontWeight.bold)),
                   ],
                 ),
               ),
@@ -218,7 +227,7 @@ pw.Page buildThermalTemplate(
                   padding: pw.EdgeInsets.only(left: detailIndent),
                   child: pw.Text(
                     item.printedDescription,
-                    style: const pw.TextStyle(
+                    style: pw.TextStyle(
                         fontSize: smallFs, color: PdfColors.grey700),
                   ),
                 ),
@@ -228,7 +237,7 @@ pw.Page buildThermalTemplate(
                   child: pw.Text(
                     '${columnLabels['discount'] ?? 'Disc'}: -${AmountFormat.money(item.totalDiscount)}'
                     '${item.discountIsPercent ? ' (${item.discount == item.discount.roundToDouble() ? item.discount.toInt() : item.discount}%)' : ''}',
-                    style: const pw.TextStyle(
+                    style: pw.TextStyle(
                         fontSize: smallFs, color: PdfColors.orange800),
                   ),
                 ),
@@ -249,7 +258,7 @@ pw.Page buildThermalTemplate(
                   pw.SizedBox(
                     width: 14,
                     child: pw.Text('${i + 1}',
-                        style: const pw.TextStyle(fontSize: smallFs)),
+                        style: pw.TextStyle(fontSize: smallFs)),
                   ),
                   pw.Expanded(
                     child: pw.Text(item.product.displayName(showAliasName),
@@ -260,7 +269,7 @@ pw.Page buildThermalTemplate(
                     width: 36,
                     child: pw.Text(qty,
                         textAlign: pw.TextAlign.center,
-                        style: const pw.TextStyle(fontSize: smallFs)),
+                        style: pw.TextStyle(fontSize: smallFs)),
                   ),
                   pw.SizedBox(
                     width: 30,
@@ -271,7 +280,7 @@ pw.Page buildThermalTemplate(
                     pw.SizedBox(
                       width: 18,
                       child: pw.Text('${AppFormatters.formatTaxRate(item.product.tax_rate)}%',
-                          style: const pw.TextStyle(fontSize: smallFs)),
+                          style: pw.TextStyle(fontSize: smallFs)),
                     ),
                   pw.SizedBox(
                     width: totalColumnWidth,
@@ -288,7 +297,7 @@ pw.Page buildThermalTemplate(
                   padding: pw.EdgeInsets.only(left: tableIndent),
                   child: pw.Text(
                     item.printedDescription,
-                    style: const pw.TextStyle(
+                    style: pw.TextStyle(
                         fontSize: smallFs, color: PdfColors.grey700),
                   ),
                 ),
@@ -298,7 +307,7 @@ pw.Page buildThermalTemplate(
                   child: pw.Text(
                     '${columnLabels['discount'] ?? 'Discount'}: -${AmountFormat.money(item.totalDiscount)}'
                     '${item.discountIsPercent ? ' (${item.discount == item.discount.roundToDouble() ? item.discount.toInt() : item.discount}%)' : ''}',
-                    style: const pw.TextStyle(
+                    style: pw.TextStyle(
                         fontSize: smallFs, color: PdfColors.orange800),
                   ),
                 ),
@@ -384,18 +393,18 @@ pw.Page buildThermalTemplate(
           if (invoice.pdfNumberText(invoicePrefix, showLeadingZeros: showLeadingZeros) != null)
             pw.Text(
                 '${invoice.thermalNumberLabel}: ${invoice.pdfNumberText(invoicePrefix, showLeadingZeros: showLeadingZeros)}',
-                style: const pw.TextStyle(fontSize: bodyFs)),
+                style: pw.TextStyle(fontSize: bodyFs)),
           pw.Text('Date: $dateStr',
-              style: const pw.TextStyle(fontSize: bodyFs)),
+              style: pw.TextStyle(fontSize: bodyFs)),
         ],
       ),
       if (invoice.dueDate != null)
         pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
-            pw.Text('Due:', style: const pw.TextStyle(fontSize: bodyFs)),
+            pw.Text('Due:', style: pw.TextStyle(fontSize: bodyFs)),
             pw.Text(DateFormat(datePattern, 'en_US').format(invoice.dueDate!),
-                style: const pw.TextStyle(fontSize: bodyFs)),
+                style: pw.TextStyle(fontSize: bodyFs)),
           ],
         ),
       sp(),
@@ -407,31 +416,31 @@ pw.Page buildThermalTemplate(
               fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
       if (showCustomerBusinessName && invoice.customer.businessName.isNotEmpty)
         pw.Text(invoice.customer.businessName,
-            style: const pw.TextStyle(fontSize: smallFs)),
+            style: pw.TextStyle(fontSize: smallFs)),
       if (showCustomerAddress && invoice.customer.address.isNotEmpty)
         pw.Text(invoice.customer.address,
-            style: const pw.TextStyle(fontSize: smallFs)),
+            style: pw.TextStyle(fontSize: smallFs)),
       if (showCustomerPhone && invoice.customer.phone.isNotEmpty)
         pw.Text('Ph: ${invoice.customer.phone}',
-            style: const pw.TextStyle(fontSize: smallFs)),
+            style: pw.TextStyle(fontSize: smallFs)),
       if (showCustomerEmail && invoice.customer.email.isNotEmpty)
         pw.Text(invoice.customer.email,
-            style: const pw.TextStyle(fontSize: smallFs)),
+            style: pw.TextStyle(fontSize: smallFs)),
       if (showTaxId && showCustomerGstin && invoice.customer.gstin.isNotEmpty)
         pw.Text('${taxLabel(company?.country)}: ${invoice.customer.gstin}',
-            style: const pw.TextStyle(fontSize: smallFs)),
+            style: pw.TextStyle(fontSize: smallFs)),
       for (final (label, value) in gstSupplyLines(invoice, showGst: showGst))
-        pw.Text('$label: $value', style: const pw.TextStyle(fontSize: smallFs)),
+        pw.Text('$label: $value', style: pw.TextStyle(fontSize: smallFs)),
       for (final line in customerExtraLines(
           invoice.customer, customerFields, invoice.date, datePattern))
-        pw.Text(line, style: const pw.TextStyle(fontSize: smallFs)),
+        pw.Text(line, style: pw.TextStyle(fontSize: smallFs)),
       if (showShipTo(invoice.customer, customerFields)) ...[
         pw.SizedBox(height: 2),
         pw.Text('Ship To:',
             style: pw.TextStyle(
                 fontSize: bodyFs, fontWeight: pw.FontWeight.bold)),
         for (final line in shipToLines(invoice.customer, phonePrefix: 'Ph: '))
-          pw.Text(line, style: const pw.TextStyle(fontSize: smallFs)),
+          pw.Text(line, style: pw.TextStyle(fontSize: smallFs)),
       ],
       pw.SizedBox(height: 3),
 
@@ -606,6 +615,8 @@ pw.Page buildThermalTemplate(
       ],
 
       if (invoice.amountPaid > 0) ...[
+        for (final method in paymentMethods)
+          labelValue('Payment method:', method),
         pw.SizedBox(height: 2),
         labelValue('Paid:',
             '$currencySymbol ${AmountFormat.money(invoice.amountPaid)}'),
@@ -667,7 +678,10 @@ pw.Page buildThermalTemplate(
   return pw.Page(
     pageFormat: pageFormat,
     theme: pdfTheme,
-    margin: const pw.EdgeInsets.all(_thermalMargin),
+    // The 58 mm EZO roll has a centered 48 mm printable band.
+    margin: pw.EdgeInsets.symmetric(
+        horizontal: is58 ? 5 * PdfPageFormat.mm : _thermalMargin,
+        vertical: _thermalMargin),
     build: (context) => pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: buildPdfBody(),

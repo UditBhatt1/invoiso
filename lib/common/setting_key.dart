@@ -38,6 +38,7 @@ enum SettingKey {
   invoiceStartingNumber, // starting invoice number (only editable when invoice count is zero)
   invoiceLeadingZeros, // whether generated invoice numbers are zero-padded to 8 digits (default true; locked once invoices exist)
   defaultTaxRate, // default invoice tax rate percentage (e.g. '18')
+  androidPrinterPreferences, // Android connection, paired device and paper width.
   thermalWidthMargin, // chars trimmed off the thermal printer's textbook width to avoid edge clipping on real hardware; default '1'
   thermalItemLayout, // 'table' | 'detailed' — how items print on thermal receipts; default 'table'
   invoiceTemplate, // used by cloud edition's generic setSetting/getSetting path
@@ -216,6 +217,8 @@ extension SettingKeyExtension on SettingKey {
         return 'invoice_leading_zeros';
       case SettingKey.defaultTaxRate:
         return 'default_tax_rate';
+      case SettingKey.androidPrinterPreferences:
+        return 'android_printer_preferences';
       case SettingKey.thermalWidthMargin:
         return 'thermal_width_margin';
       case SettingKey.thermalItemLayout:

@@ -174,6 +174,27 @@ void main() {
     expect(await stockOf('p1'), 10);
   });
 
+  test('initial payment and stock roll back together, and payment replay is idempotent', () async {
+    final product = await addProduct();
+    final invoice = doc('with-payment', 'Invoice', product);
+    final date = DateTime(2026, 1, 1);
+    await expectLater(InvoiceService.insertInvoice(invoice,
+        payment: (amount: 999.0, date: date, method: 'UPI')), throwsStateError);
+    expect(await stockOf(product.id), 10);
+    expect(await InvoiceService.getInvoiceById(invoice.id), isNull);
+    await InvoiceService.insertInvoice(invoice,
+        payment: (amount: 100.0, date: date, method: 'UPI'));
+    expect(await stockOf(product.id), 7);
+    final first = await PaymentService.addPayment(invoice: invoice, amountPaid: 50,
+        datePaid: date, operationId: 'same-operation');
+    final replay = await PaymentService.addPayment(invoice: invoice, amountPaid: 50,
+        datePaid: date, operationId: 'same-operation');
+    expect(replay.id, first.id);
+    expect(await PaymentService.getTotalPaidForInvoice(invoice.id), 150);
+    await expectLater(InvoiceService.insertInvoice(invoice), throwsA(anything));
+    expect(await stockOf(product.id), 7);
+  });
+
   test('declineInvoice refuses an invoice with payments', () async {
     final p = await addProduct();
     await InvoiceService.insertInvoice(doc('i1', 'Invoice', p));
@@ -349,13 +370,16 @@ void main() {
 
   test('payments on declined invoices are not revenue', () async {
     await seedActiveAndDeclined();
-    for (final id in ['i1', 'i2']) {
-      await PaymentService.addPayment(
-        invoice: (await InvoiceService.getInvoiceById(id))!,
-        amountPaid: 100,
-        datePaid: DateTime.now(),
-      );
-    }
+    final active = (await InvoiceService.getInvoiceById('i1'))!;
+    final declined = (await InvoiceService.getInvoiceById('i2'))!;
+    final payment = await PaymentService.addPayment(
+      invoice: active, amountPaid: 100, datePaid: DateTime.now());
+    await expectLater(PaymentService.addPayment(
+      invoice: declined, amountPaid: 100, datePaid: DateTime.now()), throwsStateError);
+    // Older databases can already contain a payment on a declined invoice.
+    await (await DatabaseHelper().database).insert('invoice_payments', {
+      ...payment.toMap(), 'id': 'historical-payment', 'invoice_id': 'i2',
+    });
 
     expect((await InvoiceService.getDashboardFinancials()).revenue, 100.0);
     final monthly = await InvoiceService.getMonthlyRevenue();
@@ -652,7 +676,7 @@ void main() {
     AmountFormat.style = AmountSeparator.indian;
     addTearDown(() => AmountFormat.style = AmountSeparator.none);
     await pumpInvoiceList(tester, seed: () async {
-      final p = await addProduct();
+      final p = await addProduct(stock: 12345);
       await InvoiceService.insertInvoice(Invoice(
         id: 'big',
         customer: customer,

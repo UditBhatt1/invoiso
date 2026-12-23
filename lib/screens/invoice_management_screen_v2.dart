@@ -26,6 +26,7 @@ import 'package:invoiso/widgets/record_refund_dialog.dart';
 import 'package:invoiso/models/refund.dart';
 import 'package:invoiso/services/refund_receipt_service.dart';
 import 'package:invoiso/utils/error_handler.dart';
+import 'package:invoiso/utils/invoice_trash.dart';
 import 'package:intl/intl.dart';
 import 'package:open_file/open_file.dart';
 import 'package:invoiso/models/user.dart';
@@ -355,42 +356,8 @@ class _InvoiceManagementScreenV2State
   }
 
   Future<void> _softDelete(Invoice invoice) async {
-    final l10n = AppLocalizations.of(context)!;
-    // Wait until the invoice's credit / debit notes are removed.
-    if (invoice.type == 'Invoice' || invoice.type == 'Receipt') {
-      final notes = await ref
-          .read(returnRepositoryProvider)
-          .getNotesForInvoice(invoice.id);
-      if (!mounted) return;
-      if (notes.isNotEmpty) {
-        final number = invoice.invoiceNumber ?? invoice.id;
-        AppError.show(
-            context,
-            notes.every((n) => n.isDraft)
-                ? l10n.invoiceMgmtHasDraftNotesMessage(number)
-                : l10n.invoiceMgmtHasCreditNotesMessage(number));
-        return;
-      }
-    }
-    final confirmed = await AppError.confirm(
-      context,
-      title: l10n.invoiceMgmtMoveToTrashTitle,
-      // A final sale's stock stays out on trash — point to Cancel / Void.
-      message: (invoice.type == 'Invoice' || invoice.type == 'Receipt') &&
-              !invoice.isDraft &&
-              invoice.status != 'declined'
-          ? '${l10n.invoiceMgmtMoveToTrashBody(invoice.invoiceNumber ?? invoice.id)}'
-              '\n\n${l10n.invoiceMgmtTrashNoStockHint}'
-          : l10n.invoiceMgmtMoveToTrashBody(invoice.invoiceNumber ?? invoice.id),
-      confirmLabel: l10n.invoiceMgmtMoveToTrashTitle,
-      confirmColor: Colors.orange,
-    );
-    if (!confirmed) return;
-
-    await ref.read(invoiceRepositoryProvider).softDeleteInvoice(invoice.id);
-    await _loadPage();
-    if (mounted) {
-      AppError.showSuccess(context, AppLocalizations.of(context)!.invoiceMgmtMovedToTrashMessage);
+    if (await confirmInvoiceTrash(context, ref, widget.user, invoice) && mounted) {
+      await _loadPage();
     }
   }
 
@@ -2100,8 +2067,7 @@ class _InvoiceManagementScreenV2State
               child: _MenuRow(
                   Icons.block_outlined, l10n.actionCancelVoid, Colors.red)),
       ],
-      if (widget.user.isAdmin() &&
-          (widget.filterType != 'Credit Note' || isDraft))
+      if (canTrashInvoice(widget.user, invoice))
         PopupMenuItem(
             value: 'delete', child: _MenuRow(Icons.delete_outline, l10n.invoiceMgmtMoveToTrashTitle, Colors.red)),
     ];

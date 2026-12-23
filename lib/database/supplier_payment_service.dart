@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import 'package:invoiso/domain/purchase_bill_calculator.dart';
+import 'package:invoiso/domain/invoice_calculator.dart';
 import 'package:invoiso/models/purchase_bill.dart';
 import 'package:invoiso/models/supplier_payment.dart';
 import 'package:invoiso/utils/app_logger.dart';
@@ -30,21 +31,35 @@ class SupplierPaymentService {
     late SupplierPayment saved;
 
     await db.transaction((txn) async {
+      final bills = await txn.query('purchase_bills',
+          columns: ['total_amount', 'supplier_id'],
+          where: 'id = ? AND is_draft = 0 AND deleted_at IS NULL',
+          whereArgs: [bill.id]);
+      if (bills.isEmpty) throw StateError('Purchase bill is unavailable.');
+      final current = bills.single;
+      final total = (current['total_amount'] as num).toDouble();
       final sumResult = await txn.rawQuery(
         'SELECT COALESCE(SUM(amount_paid), 0.0) AS total FROM supplier_payments WHERE bill_id = ?',
         [bill.id],
       );
       final previouslyPaid = (sumResult.first['total'] as num).toDouble();
 
+      if (!amountPaid.isFinite ||
+          amountPaid <= 0 ||
+          amountPaid + previouslyPaid - total >
+              InvoiceCalculator.moneyEpsilon) {
+        throw StateError(
+            'Enter an amount within the current outstanding balance.');
+      }
       final balanceAfter = PurchaseBillCalculator.outstanding(
-        total: bill.total,
+        total: total,
         paid: previouslyPaid + amountPaid,
       );
 
       saved = SupplierPayment(
         id: _uuid.v4(),
         billId: bill.id,
-        supplierId: bill.supplierId,
+        supplierId: current['supplier_id'] as String?,
         amountPaid: amountPaid,
         previouslyPaid: previouslyPaid,
         balanceAfter: balanceAfter,

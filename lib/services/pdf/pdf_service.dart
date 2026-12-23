@@ -86,6 +86,7 @@ class PDFService {
   /// Call once before a bulk export, then pass to [generateInvoicePDFWithSettings].
   static Future<PdfGenerationSettings> fetchPdfSettings({
     String datePattern = 'dd/MM/yyyy',
+    PageSize? paper,
   }) async {
     await AmountFormat.load(); // Number format setting
     final results = await Future.wait<dynamic>([
@@ -167,7 +168,9 @@ class PDFService {
       BackendServices.settings.getSetting(SettingKey.columnLabels), // 75
     ]);
     // Installed .invoiso template, decoded in memory only; replaces a custom layout.
-    final pack = await loadActiveTemplatePack(results[70] as String?);
+    final pack = paper == null
+        ? await loadActiveTemplatePack(results[70] as String?)
+        : null;
 
     final rawPrefix = (results[2] as String?) ?? 'INV';
     String dashed(String raw) {
@@ -177,7 +180,7 @@ class PDFService {
     // Quotation/receipt prefix: empty or unset → null → invoice prefix.
     String? optionalDashed(String? raw) =>
         (raw == null || raw.trim().isEmpty) ? null : dashed(raw.trim());
-    final pageSize = results[21] as PageSize;
+    final pageSize = paper ?? results[21] as PageSize;
     final template = effectiveInvoiceTemplateForPageSize(
       results[1] as InvoiceTemplate,
       pageSize,
@@ -190,7 +193,9 @@ class PDFService {
         : null;
     final pdfTheme = await PdfFontService.loadTheme();
     final fontSizeScale = pdfFontSizeFromKey(results[54] as String?).scale;
-    final blockLayout = pack?.layout ?? _activeCustomLayoutFromJson(results[68] as String?)?.blockLayout;
+    final blockLayout = paper == null
+        ? pack?.layout ?? _activeCustomLayoutFromJson(results[68] as String?)?.blockLayout
+        : null;
 
     return PdfGenerationSettings(
       company: results[0] as CompanyInfo?,
@@ -950,10 +955,12 @@ class PDFService {
   }
 
   static Future<pw.Document> generateInvoicePDF(Invoice invoice,
-      {String datePattern = 'dd/MM/yyyy'}) async {
-    final settings = await fetchPdfSettings(datePattern: datePattern);
+      {String datePattern = 'dd/MM/yyyy', PageSize? paper}) async {
+    final settings = await fetchPdfSettings(datePattern: datePattern, paper: paper);
     await attachReturnInfo(invoice);
-    await attachPdfAttachments(invoice);
+    if (paper == null || settings.template != InvoiceTemplate.thermal) {
+      await attachPdfAttachments(invoice);
+    }
     final previousBalanceDue = settings.showPreviousBalance
         ? await BackendServices.invoices.getPreviousBalanceDueForInvoice(invoice)
         : 0.0;
@@ -979,9 +986,29 @@ class PDFService {
     }
   }
 
+  static Future<PageSize?> choosePdfPaper(BuildContext context) =>
+      showDialog<PageSize>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('PDF format'),
+          children: [
+            for (final (paper, label) in [
+              (PageSize.a4, 'A4 invoice'),
+              (PageSize.thermal58, '58 mm thermal receipt'),
+              (PageSize.thermal80, '80 mm thermal receipt'),
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, paper),
+                child: Text(label),
+              ),
+          ],
+        ),
+      );
+
   static Future<void> _downloadWithPicker(
-          BuildContext context, Uint8List pdfBytes, Invoice invoice) =>
-      savePdfWithPicker(context, pdfBytes, buildPdfFilename(invoice));
+          BuildContext context, Uint8List pdfBytes, Invoice invoice,
+          {PageSize? paper}) =>
+      savePdfWithPicker(context, pdfBytes, buildPdfFilename(invoice, paper: paper));
 
   /// Save-as picker for any PDF bytes, then opens the saved file.
   static Future<void> savePdfWithPicker(
@@ -1017,11 +1044,13 @@ class PDFService {
 
   static Future<void> downloadPDF(BuildContext context, Invoice invoice) async {
     try {
+      final paper = Platform.isAndroid ? await choosePdfPaper(context) : null;
+      if (!context.mounted || (Platform.isAndroid && paper == null)) return;
       final dateFmt = await BackendServices.settings.getDateFormat();
-      final pdf = await generateInvoicePDF(invoice, datePattern: dateFmt.key);
+      final pdf = await generateInvoicePDF(invoice, datePattern: dateFmt.key, paper: paper);
       final bytes = await pdf.save();
       if (context.mounted) {
-        await _downloadWithPicker(context, bytes, invoice);
+        await _downloadWithPicker(context, bytes, invoice, paper: paper);
       }
     } catch (e) {
       if (context.mounted) {
@@ -1032,7 +1061,7 @@ class PDFService {
     }
   }
 
-  static String buildPdfFilename(Invoice invoice) {
+  static String buildPdfFilename(Invoice invoice, {PageSize? paper}) {
     final rawNumber =
         (invoice.invoiceNumber ?? invoice.id).replaceAll(RegExp(r'^0+'), '');
     final invoiceNumber = rawNumber.isEmpty ? '0' : rawNumber;
@@ -1042,11 +1071,13 @@ class PDFService {
         .replaceAll(RegExp(r'\s+'), '_')
         .replaceAll(RegExp(r'[^a-z0-9_]'), '');
     final date = DateFormat('yyyyMMdd', 'en_US').format(invoice.date);
-    return 'inv-$invoiceNumber-$fullName-$date.pdf';
+    final suffix = paper == null ? '' : '-${paper.key}';
+    return 'inv-$invoiceNumber-$fullName-$date$suffix.pdf';
   }
 
   static Future<void> showCenteredPDFViewer(
-      BuildContext context, Uint8List pdfBytes, Invoice invoice) async {
+      BuildContext context, Uint8List pdfBytes, Invoice invoice,
+      {PageSize? paper, PdfPageFormat? printedFormat}) async {
     return showDialog(
       context: context,
       builder: (dialogContext) => Dialog(
@@ -1064,8 +1095,40 @@ class PDFService {
                     ? '${invoice.invoiceTitle ?? invoice.type} #${invoice.pdfNumberText('')}'
                     : invoice.invoiceTitle ?? invoice.type),
                 actions: [
-                  // Drafts: preview only — Print / Download after Finalize.
-                  if (!invoice.isDraft) ...[
+                  // Drafts are preview-only until finalized.
+                  if (!invoice.isDraft && Platform.isAndroid)
+                    PopupMenuButton<String>(
+                      tooltip: 'PDF actions',
+                      onSelected: (action) async {
+                        try {
+                          switch (action) {
+                            case 'print':
+                              await Printing.layoutPdf(
+                                format: printedFormat ?? PdfPageFormat.a4,
+                                dynamicLayout: false,
+                                onLayout: (_) async => pdfBytes,
+                              );
+                            case 'save':
+                              await _downloadWithPicker(context, pdfBytes, invoice,
+                                  paper: paper);
+                            case 'share':
+                              await Printing.sharePdf(bytes: pdfBytes,
+                                  filename: buildPdfFilename(invoice, paper: paper));
+                          }
+                        } catch (error) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('PDF action failed: $error')));
+                          }
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'print', child: Text('Print PDF via Android')),
+                        PopupMenuItem(value: 'save', child: Text('Download PDF')),
+                        PopupMenuItem(value: 'share', child: Text('Share PDF')),
+                      ],
+                    ),
+                  if (!invoice.isDraft && !Platform.isAndroid) ...[
                   IconButton(
                     icon: const Icon(Icons.print_outlined),
                     tooltip: 'Print',

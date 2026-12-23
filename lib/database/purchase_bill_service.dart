@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:sqflite/sqflite.dart';
 import 'package:invoiso/utils/app_date.dart';
+import 'package:invoiso/domain/invoice_calculator.dart';
 import 'package:invoiso/models/purchase_bill.dart';
 import 'package:invoiso/models/purchase_bill_item.dart';
 import 'package:invoiso/models/stock_transaction.dart';
@@ -65,6 +66,15 @@ class PurchaseBillService {
       final wasDraft = oldRow.first['is_draft'] == 1;
       if (!wasDraft && bill.isDraft) {
         throw StateError('A final purchase bill cannot be saved as a draft.');
+      }
+
+      final payments = await txn.rawQuery(
+        'SELECT COALESCE(SUM(amount_paid), 0) AS paid FROM supplier_payments WHERE bill_id = ?',
+        [bill.id],
+      );
+      final paid = (payments.single['paid'] as num).toDouble();
+      if (paid - bill.total > InvoiceCalculator.moneyEpsilon) {
+        throw StateError('The edited total is below the amount already paid.');
       }
 
       await txn.update(

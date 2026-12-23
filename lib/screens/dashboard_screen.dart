@@ -30,6 +30,7 @@ import 'package:invoiso/models/invoice.dart';
 import 'package:invoiso/models/product.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/services/backend_services.dart';
+import 'package:invoiso/services/auth/remembered_session.dart';
 import 'package:invoiso/models/company_profile.dart';
 import 'package:invoiso/screens/settings/company_management_screen.dart';
 import 'package:invoiso/utils/company_switch_navigation.dart';
@@ -42,6 +43,7 @@ import 'package:invoiso/utils/formatters.dart';
 import 'package:invoiso/widgets/apply_payment_dialog.dart';
 import 'package:invoiso/widgets/customer_info_button.dart';
 import 'package:invoiso/utils/error_handler.dart';
+import 'package:invoiso/utils/invoice_trash.dart';
 import 'package:invoiso/utils/session_manager.dart';
 
 import 'package:invoiso/models/user.dart';
@@ -317,7 +319,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         context, MaterialPageRoute(builder: (_) => const LoginScreen()));
   }
 
-  void _onSessionTimeout() {
+  Future<void> _onSessionTimeout() async {
+    if (Platform.isAndroid && !ref.read(appEditionConfigProvider).isCloud) {
+      try {
+        await RememberedSession.instance.clear();
+      } catch (_) {}
+    }
     if (!mounted) return;
     // Clear the whole stack — a dialog or pushed screen may be on top, and
     // pushReplacement would leave the dashboard reachable behind Login.
@@ -2667,7 +2674,7 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
                                               Colors.red,
                                               AppLocalizations.of(context)!
                                                   .actionDelete,
-                                              widget.user.isAdmin()
+                                              canTrashInvoice(widget.user, invoice)
                                                   ? () =>
                                                       _showDeleteDialog(invoice)
                                                   : null),
@@ -3513,53 +3520,10 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
     }
   }
 
-  void _showDeleteDialog(Invoice invoice) {
-    final l10n = AppLocalizations.of(context)!;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.warning_amber_rounded, color: Colors.red),
-            ),
-            const SizedBox(width: 12),
-            Text(l10n.dashboardDeleteInvoiceTitle),
-          ],
-        ),
-        content: Text(
-          l10n.dashboardDeleteInvoiceBody(invoice.invoiceNumber ?? invoice.id),
-          style: const TextStyle(fontSize: 15),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.actionCancel,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              InvoicePdfServices.deleteInvoice(context, invoice);
-              _loadDashboardData();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-            ),
-            child: Text(l10n.actionDelete),
-          ),
-        ],
-      ),
-    );
+  Future<void> _showDeleteDialog(Invoice invoice) async {
+    if (await confirmInvoiceTrash(context, ref, widget.user, invoice) && mounted) {
+      await _loadDashboardData(showLoading: false);
+    }
   }
 
   // ── Layout Toggle ───────────────────────────────────────────────────────────
@@ -4365,6 +4329,12 @@ class _DashboardHomeState extends ConsumerState<DashboardHome> {
             PopupMenuItem(
               value: () { PDFService.downloadPDF(context, inv); },
               child: Text(l10n.actionDownloadPdf),
+            ),
+          if (canTrashInvoice(widget.user, inv))
+            PopupMenuItem(
+              value: () => _showDeleteDialog(inv),
+              child: Text(l10n.actionDelete,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
         ],
       );

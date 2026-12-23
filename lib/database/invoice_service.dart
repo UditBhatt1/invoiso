@@ -28,9 +28,10 @@ class InvoiceService {
 
   // ─────────────────────────────────────────────
   // Insert Invoice + Items + Stock Deduction (transactional)
-  static Future<void> insertInvoice(Invoice invoice) async {
+  static Future<void> insertInvoice(Invoice invoice, {InitialInvoicePayment? payment}) async {
     final db = await dbHelper.database;
-    await db.transaction((txn) async {
+    final recorded = await db.transaction((txn) async {
+      await checkDocumentNumber(txn, invoice);
       await txn.insert('invoices', {
         'id': invoice.id,
         'invoice_number': invoice.invoiceNumber,
@@ -121,20 +122,65 @@ class InvoiceService {
       // Quotation→invoice conversion: stamp the source quotation in the same
       // transaction so the link can't be half-written.
       if (invoice.convertedFromInvoiceId != null) {
-        await txn.update(
+        final converted = await txn.update(
           'invoices',
           {'status': 'converted', 'converted_to_invoice_id': invoice.id},
-          where: 'id = ?',
+          where: "id = ? AND type = 'Quotation' AND deleted_at IS NULL "
+              'AND converted_to_invoice_id IS NULL',
           whereArgs: [invoice.convertedFromInvoiceId],
         );
+        if (converted != 1) throw StateError('The quotation cannot be converted again.');
       }
       // Quotations and drafts do not move stock until finalized as a sale.
       if (invoice.type != 'Quotation' && !invoice.isDraft) {
+        await _checkAvailableStock(txn, invoice);
         for (final item in invoice.items) {
           await _adjustStock(txn, item.product.id, -item.quantity.round());
         }
       }
+      return _initialPayment(txn, invoice, payment);
     });
+    if (recorded != null) invoice.payments = [recorded];
+  }
+
+  static Future<void> checkDocumentNumber(Transaction txn, Invoice invoice) async {
+    final number = invoice.invoiceNumber;
+    if (invoice.isDraft || number == null || number.isEmpty) return;
+    final rows = await txn.query('invoices', columns: ['id'], limit: 1,
+        where: 'type = ? AND invoice_number = ? AND id != ? AND is_draft = 0',
+        whereArgs: [invoice.type, number, invoice.id]);
+    if (rows.isNotEmpty) {
+      throw StateError('This document number was just used. Save again to get a new number.');
+    }
+  }
+
+  static Future<InvoicePayment?> _initialPayment(
+      Transaction txn, Invoice invoice, InitialInvoicePayment? payment) async {
+    if (payment == null) return null;
+    return PaymentService.recordInTransaction(txn, invoice: invoice,
+        amountPaid: payment.amount, datePaid: payment.date, paymentMethod: payment.method);
+  }
+
+  static Future<void> _checkAvailableStock(
+      Transaction txn, Invoice invoice) async {
+    if (invoice.type != 'Invoice') return;
+    final required = InvoiceItem.requiredStockByProduct(invoice.items);
+    final tracked = await queryInChunks(
+      required.keys.toList(),
+      (ids, placeholders) => txn.rawQuery(
+        'SELECT id, name, COALESCE(stock, 0) AS stock FROM products '
+        'WHERE id IN ($placeholders) AND COALESCE(unlimited_stock, 0) = 0 '
+        "AND COALESCE(type, 'product') != 'service'",
+        ids,
+      ),
+    );
+    for (final row in tracked) {
+      final id = row['id'] as String;
+      final stock = (row['stock'] as num).toInt();
+      if (InvoiceItem.exceedsStock(required[id]!, stock)) {
+        throw StateError('Not enough stock for ${row['name']}. Available: $stock.');
+      }
+    }
   }
 
   static Future<void> _adjustStock(
@@ -146,13 +192,14 @@ class InvoiceService {
     );
   }
 
-  static Future<void> updateInvoice(Invoice invoice) async {
+  static Future<void> updateInvoice(Invoice invoice, {InitialInvoicePayment? payment}) async {
     final db = await dbHelper.database;
 
+    final recorded = await db.transaction((txn) async {
     // A final credit / debit note settled its stock and credit when created,
     // and a declined (void) sale already had its stock decided — re-saving
     // either would run sale stock maths on it. Drafts stay editable.
-    final locked = (await db.query('invoices',
+    final locked = (await txn.query('invoices',
             columns: ['id'],
             where: "id = ? AND ((type IN ('Credit Note', 'Debit Note') "
                 'AND is_draft = 0) '
@@ -164,7 +211,7 @@ class InvoiceService {
     }
 
     // Never let an edit drop the total below what's already been paid.
-    final paid = await PaymentService.getTotalPaidForInvoice(invoice.id);
+    final paid = await PaymentService.getTotalPaidForInvoice(invoice.id, executor: txn);
     if (paid - invoice.total > InvoiceCalculator.moneyEpsilon) {
       throw StateError(
           'Invoice total ${invoice.total} is below amount paid $paid');
@@ -172,14 +219,14 @@ class InvoiceService {
 
     // Credit notes were priced and restocked against the saved invoice —
     // once it has any, its customer, lines and total can't change.
-    final hasCreditNotes = (await db.rawQuery(
+    final hasCreditNotes = (await txn.rawQuery(
       "SELECT 1 FROM invoices WHERE original_invoice_id = ? "
       "AND type = 'Credit Note' AND deleted_at IS NULL AND is_draft = 0 LIMIT 1",
       [invoice.id],
     ))
         .isNotEmpty;
     if (hasCreditNotes) {
-      final saved = await getInvoiceById(invoice.id);
+      final saved = await getInvoiceById(invoice.id, executor: txn);
       String lines(Invoice i) => (i.items
               .map((l) => '${l.product.id}|${l.quantity}|${l.effectivePrice}|'
                   '${l.discount}|${l.discountPerUnit}|${l.discountIsPercent}')
@@ -196,7 +243,6 @@ class InvoiceService {
       }
     }
 
-    await db.transaction((txn) async {
       final oldItems = await txn.query(
         'invoice_items',
         columns: ['product_id', 'quantity'],
@@ -204,9 +250,13 @@ class InvoiceService {
         whereArgs: [invoice.id],
       );
       final oldInvoiceRow = await txn.query('invoices',
-          columns: ['is_draft'], where: 'id = ?', whereArgs: [invoice.id]);
-      final oldWasDraft =
-          oldInvoiceRow.isNotEmpty && oldInvoiceRow.first['is_draft'] == 1;
+          columns: ['is_draft'], where: 'id = ? AND deleted_at IS NULL', whereArgs: [invoice.id]);
+      if (oldInvoiceRow.isEmpty) throw StateError('The document no longer exists.');
+      final oldWasDraft = oldInvoiceRow.single['is_draft'] == 1;
+      if (oldWasDraft && !invoice.isDraft) await checkDocumentNumber(txn, invoice);
+      if (payment != null && !oldWasDraft) {
+        throw StateError('Only a draft can take an initial payment when edited.');
+      }
 
       // 1. Update the main invoice row
       await txn.update(
@@ -304,7 +354,7 @@ class InvoiceService {
           'restocked': item.restocked ? 1 : 0,
         });
       }
-      if (invoice.type == 'Quotation') return;
+      if (invoice.type == 'Quotation') return null;
       if (!oldWasDraft) {
         for (final item in oldItems) {
           await _adjustStock(txn, item['product_id'] as String,
@@ -312,11 +362,14 @@ class InvoiceService {
         }
       }
       if (!invoice.isDraft) {
+        await _checkAvailableStock(txn, invoice);
         for (final item in invoice.items) {
           await _adjustStock(txn, item.product.id, -item.quantity.round());
         }
       }
+      return _initialPayment(txn, invoice, payment);
     });
+    if (recorded != null) invoice.payments = [recorded];
   }
 
   static Future<double> getPreviousBalanceDueForInvoice(Invoice invoice) async {
@@ -455,8 +508,8 @@ class InvoiceService {
 
   // ─────────────────────────────────────────────
   // Fetch Invoice with Items
-  static Future<Invoice?> getInvoiceById(String id) async {
-    final db = await dbHelper.database;
+  static Future<Invoice?> getInvoiceById(String id, {DatabaseExecutor? executor}) async {
+    final db = executor ?? await dbHelper.database;
 
     final invoiceData = await db.query(
       'invoices',
@@ -527,7 +580,7 @@ class InvoiceService {
       }
     }
 
-    final payments = await PaymentService.getPaymentsForInvoice(id);
+    final payments = await PaymentService.getPaymentsForInvoice(id, executor: db);
 
     return Invoice(
       id: id,
@@ -1545,7 +1598,7 @@ class InvoiceService {
         "SELECT id FROM invoices WHERE type = ? AND is_draft = 0 ORDER BY id DESC LIMIT 1",
         [type]);
     final numResult = await db.rawQuery(
-        "SELECT invoice_number FROM invoices WHERE type = ? AND invoice_number IS NOT NULL ORDER BY invoice_number DESC LIMIT 1",
+        "SELECT invoice_number FROM invoices WHERE type = ? AND invoice_number IS NOT NULL ORDER BY CAST(invoice_number AS INTEGER) DESC, invoice_number DESC LIMIT 1",
         [type]);
 
     int fromId = 0;

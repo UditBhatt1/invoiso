@@ -1,6 +1,5 @@
 // Save-time stock check: a draft finalized after another sale took the stock
-// warns before going below zero (Cancel keeps the draft, Save anyway goes
-// negative). Same ffi sqflite harness as credit_note_form_test.dart.
+// stays a draft until the available stock can cover it.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -50,9 +49,9 @@ void main() {
       invoices: SqliteInvoiceRepository(),
       payments: SqlitePaymentRepository(),
       installation: SqliteInstallationRepository(),
-    attachments: SqliteInvoiceAttachmentRepository(),
-    returns: SqliteReturnRepository(),
-    companyRegistry: SqliteCompanyRegistryRepository(),
+      attachments: SqliteInvoiceAttachmentRepository(),
+      returns: SqliteReturnRepository(),
+      companyRegistry: SqliteCompanyRegistryRepository(),
     );
   });
 
@@ -82,8 +81,8 @@ void main() {
   // DB work is real I/O — let it finish outside the fake clock.
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 20; i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 50)));
+      await tester
+          .runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
     }
   }
@@ -103,7 +102,7 @@ void main() {
     }
   }
 
-  testWidgets('finalizing a draft after another sale warns before negative stock',
+  testWidgets('finalizing a draft after another sale blocks insufficient stock',
       (tester) async {
     final draft = (await tester.runAsync(() async {
       await ProductService.insertProduct(product);
@@ -149,31 +148,80 @@ void main() {
     await tester.tap(find.textContaining('Keep '));
     await tester.pump();
     await waitFor(tester, find.text('Go back'));
-    expect(find.textContaining('Product A: in stock 2, on invoice 5 (short by 3)'),
+    expect(
+        find.textContaining('Product A: in stock 2, on invoice 5 (short by 3)'),
         findsOneWidget);
+    expect(find.text('Save anyway'), findsNothing);
     await tester.tap(find.text('Go back'));
     await tester.pump();
     await settle(tester);
     await tester.runAsync(() async {
-      expect((await InvoiceService.getInvoiceById('00000001'))!.isDraft, isTrue);
+      expect(
+          (await InvoiceService.getInvoiceById('00000001'))!.isDraft, isTrue);
       expect((await ProductService.getProductById('pA'))!.stock, 2);
     });
 
-    // Finalize again → Save anyway → finalized, stock goes negative.
+    // Replenishment makes the original draft eligible, including an exact fit.
+    await tester.runAsync(() => ProductService.updateProductStock('pA', 5));
     await tester.tap(find.byIcon(Icons.task_alt));
     await tester.pump();
     await waitFor(tester, find.textContaining('Keep '));
     await tester.tap(find.textContaining('Keep '));
     await tester.pump();
-    await waitFor(tester, find.text('Save anyway'));
-    await tester.tap(find.text('Save anyway'));
-    await tester.pump();
-    await waitUntil(tester, () async =>
-        !(await InvoiceService.getInvoiceById('00000001'))!.isDraft);
+    await waitUntil(
+        tester,
+        () async =>
+            !(await InvoiceService.getInvoiceById('00000001'))!.isDraft);
     await tester.runAsync(() async {
-      expect((await InvoiceService.getInvoiceById('00000001'))!.isDraft, isFalse);
-      expect((await ProductService.getProductById('pA'))!.stock, -3);
+      expect(
+          (await InvoiceService.getInvoiceById('00000001'))!.isDraft, isFalse);
+      expect((await ProductService.getProductById('pA'))!.stock, 0);
     });
+  });
+
+  test('invoice stock check rolls back split-line, rounding and edit shortages',
+      () async {
+    final tracked = Product(
+        id: 'tracked',
+        name: 'Tracked item',
+        description: '',
+        price: 10,
+        stock: 3,
+        hsncode: '',
+        tax_rate: 0);
+    await ProductService.insertProduct(tracked);
+
+    Invoice sale(String id, List<double> quantities,
+            {String type = 'Invoice'}) =>
+        Invoice(
+            id: id,
+            customer: customer,
+            date: DateTime(2026, 2, 1),
+            type: type,
+            items: [
+              for (final quantity in quantities)
+                InvoiceItem(product: tracked, quantity: quantity),
+            ]);
+
+    await expectLater(
+        InvoiceService.insertInvoice(sale('over', [2, 2])), throwsStateError);
+    await expectLater(
+        InvoiceService.insertInvoice(sale('rounded', [0.6, 0.6, 0.6, 0.6])),
+        throwsStateError);
+    expect(await InvoiceService.getInvoiceById('over'), isNull);
+    expect(await InvoiceService.getInvoiceById('rounded'), isNull);
+    expect((await ProductService.getProductById(tracked.id))!.stock, 3);
+
+    await InvoiceService.insertInvoice(sale('fit', [3]));
+    await InvoiceService.updateInvoice(sale('fit', [3]));
+    await expectLater(
+        InvoiceService.updateInvoice(sale('fit', [4])), throwsStateError);
+    expect(
+        (await InvoiceService.getInvoiceById('fit'))!.items.single.quantity, 3);
+    expect((await ProductService.getProductById(tracked.id))!.stock, 0);
+
+    await InvoiceService.insertInvoice(sale('receipt', [1], type: 'Receipt'));
+    expect((await ProductService.getProductById(tracked.id))!.stock, -1);
   });
 
   testWidgets('finalizing a back-dated draft: Use today + Payment choice',
@@ -216,8 +264,8 @@ void main() {
     await settle(tester);
 
     // A draft has no number yet — the header previews the next one.
-    final next = await tester.runAsync(
-        () => InvoicePdfServices.peekNextInvoiceNumber('Invoice'));
+    final next = await tester
+        .runAsync(() => InvoicePdfServices.peekNextInvoiceNumber('Invoice'));
     expect(find.textContaining('#[$next]'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Paid'));
@@ -228,12 +276,14 @@ void main() {
     await waitFor(tester, find.text('Use today'));
     await tester.tap(find.text('Use today'));
     await tester.pump();
-    await waitUntil(tester, () async =>
-        (await InvoiceService.getInvoiceById('00000003'))!
-            .outstandingBalance ==
-        0);
-    final saved = (await tester.runAsync(
-        () => InvoiceService.getInvoiceById('00000003')))!;
+    await waitUntil(
+        tester,
+        () async =>
+            (await InvoiceService.getInvoiceById('00000003'))!
+                .outstandingBalance ==
+            0);
+    final saved = (await tester
+        .runAsync(() => InvoiceService.getInvoiceById('00000003')))!;
     expect(saved.isDraft, isFalse);
     expect(saved.outstandingBalance, 0);
     final now = DateTime.now();

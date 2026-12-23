@@ -9,6 +9,7 @@ import 'package:invoiso/common/constants.dart';
 import 'package:invoiso/common/setting_key.dart';
 import 'package:invoiso/database/company_registry_service.dart';
 import 'package:invoiso/services/backend_services.dart';
+import 'package:invoiso/services/auth/remembered_session.dart';
 import 'package:invoiso/l10n/app_localizations.dart';
 import 'package:invoiso/models/company_profile.dart';
 import 'package:invoiso/models/user.dart';
@@ -33,7 +34,9 @@ import 'package:invoiso/widgets/company_avatar.dart';
 
 // Login Screen
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.restoreSession = false});
+
+  final bool restoreSession;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -50,6 +53,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   List<CompanyProfile> _companies = [];
   String? _activeCompanyId;
   bool _rememberUsername = true;
+  bool _rememberSession = false;
+  bool _switchingCompany = false;
   bool _capsLock = false;
 
   static const _brandNavy = Color(0xFF081634);
@@ -64,8 +69,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
     _capsLock = _isCapsLockOn();
-    _loadCompanies();
-    _checkFirstTimeUser();
+    _initializeLogin();
+  }
+
+  bool get _canRememberSession => Platform.isAndroid &&
+      !TestBuildConfig.isTestBuild && !ref.read(appEditionConfigProvider).isCloud;
+
+  Future<void> _initializeLogin() async {
+    if (widget.restoreSession && _canRememberSession) _isLoading = true;
+    try {
+      await _loadCompanies();
+      final company = _activeCompanyId;
+      if (mounted && widget.restoreSession && _canRememberSession && company != null) {
+        final restored = await RememberedSession.instance.restore(
+            company, await RememberedSession.timeout());
+        if (restored != null && mounted) {
+          await navigateAfterAuth(context, ref, restored);
+          return;
+        }
+      }
+      if (mounted) await _checkFirstTimeUser();
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   bool _isCapsLockOn() => HardwareKeyboard.instance.lockModesEnabled
@@ -116,7 +142,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   /// loaded before this screen even rendered, and start the credential
   /// fields fresh for whichever company is now selected.
   Future<void> _onCompanySelected(String? id) async {
-    if (id == null || id == _activeCompanyId) return;
+    if (_isLoading || _switchingCompany || id == null || id == _activeCompanyId) return;
+    setState(() => _switchingCompany = true);
+    try {
+      if (_canRememberSession) await RememberedSession.instance.clear();
+      await _switchCompany(id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the selected company database.')));
+      }
+    } finally {
+      if (mounted) setState(() => _switchingCompany = false);
+    }
+  }
+
+  Future<void> _switchCompany(String id) async {
     await BackendServices.companyRegistry.switchToCompany(id);
     final themeKey = await ref.read(settingsRepositoryProvider).getThemeMode();
     final localeKey = await ref.read(settingsRepositoryProvider).getAppLocale();
@@ -140,6 +181,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _openCompanyManagement() async {
+    if (_canRememberSession) await RememberedSession.instance.clear();
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const CompanyManagementScreen()),
@@ -189,6 +232,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   void _login(AppEditionConfig cfg) async {
+    if (_isLoading || _switchingCompany) return;
 
     // for cloud the username will be email
     final username = _usernameController.text.trim();
@@ -232,8 +276,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
-    await _saveRememberedUsername(username);
-    _afterLoginNavigate(cfg, user);
+    setState(() => _isLoading = true);
+    try {
+      await _saveRememberedUsername(username);
+      if (_canRememberSession) {
+        await RememberedSession.instance.clear();
+        final company = _activeCompanyId;
+        if (_rememberSession && company != null && user.passwordChanged) {
+          await RememberedSession.instance.remember(company, user);
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Remember Me could not be saved. Your password is still required next time.')));
+      }
+    }
+    if (mounted) await _afterLoginNavigate(cfg, user);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   Future<void> _afterLoginNavigate(AppEditionConfig cfg, User user) async {
@@ -722,6 +782,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                         ],
                       ),
+                      if (_canRememberSession)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: const Text('Remember Me on this device'),
+                          value: _rememberSession,
+                          onChanged: _isLoading ? null :
+                              (value) => setState(() => _rememberSession = value ?? false),
+                        ),
                       if (!cfg.isCloud && _failedLogins >= 3)
                         Container(
                           margin: const EdgeInsets.only(top: 8),

@@ -12,10 +12,12 @@ import 'package:invoiso/models/invoice_item.dart';
 import 'package:invoiso/models/user.dart';
 import 'package:invoiso/providers/sqlite_repository_overrides.dart';
 import 'package:invoiso/screens/dashboard_screen.dart';
+import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
-  testWidgets('restocking from Low Stock closes the dialog and saves',
+  testWidgets(
+      'phone dashboard restocks products and moves recent documents to Trash',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1;
@@ -47,6 +49,16 @@ void main() {
         tax_rate: 0,
       ));
 
+      final soldProduct = Product(
+        id: 'dashboard-test-item',
+        name: itemName,
+        description: '',
+        price: 1000,
+        stock: 25,
+        hsncode: '',
+        tax_rate: 0,
+      );
+      await ProductService.insertProduct(soldProduct);
       await InvoiceService.insertInvoice(Invoice(
         id: 'dashboard-sale',
         invoiceNumber: 'PHONE-123',
@@ -58,21 +70,7 @@ void main() {
           address: '',
           gstin: '',
         ),
-        items: [
-          InvoiceItem(
-            product: Product(
-              id: 'dashboard-test-item',
-              name: itemName,
-              description: '',
-              price: 1000,
-              stock: 0,
-              hsncode: '',
-              tax_rate: 0,
-              unlimitedStock: true,
-            ),
-            quantity: 1,
-          ),
-        ],
+        items: [InvoiceItem(product: soldProduct, quantity: 1)],
         date: DateTime.now(),
         type: 'Invoice',
       ));
@@ -84,7 +82,10 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: DashboardHome(
             user: User(
-              id: '1', username: 'Admin', password: '', userType: 'admin',
+              id: '1',
+              username: 'Admin',
+              password: '',
+              userType: 'admin',
             ),
             onEditInvoice: (_) {},
             onCloneInvoice: (_, __) {},
@@ -111,7 +112,8 @@ void main() {
         if (find.text('Test product').evaluate().isEmpty) break;
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect((await ProductService.getProductById('restock-product'))!.stock, 20);
+      expect(
+          (await ProductService.getProductById('restock-product'))!.stock, 20);
     });
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
@@ -127,6 +129,53 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('$itemName x1'), findsOneWidget);
     expect(find.text('Close').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    final menu = find.descendant(
+      of: find.widgetWithText(MobileCatalogRow, '#PHONE-123'),
+      matching: find.byTooltip('More actions'),
+    );
+    Future<void> chooseDelete() async {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.text('Download PDF'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Delete'));
+        for (var i = 0; i < 100; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Move to Trash'), findsNWidgets(2));
+    }
+
+    await chooseDelete();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(recentInvoice, findsOneWidget);
+
+    await chooseDelete();
+    await tester.runAsync(() async {
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Move to Trash'));
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (recentInvoice.evaluate().isEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final db = await DatabaseHelper().database;
+      final rows = await db.query('invoices',
+          columns: ['deleted_at'],
+          where: 'id = ?',
+          whereArgs: ['dashboard-sale']);
+      expect(rows.single['deleted_at'], isNotNull);
+      expect(
+          (await ProductService.getProductById('dashboard-test-item'))!.stock,
+          24);
+    });
+    expect(recentInvoice, findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

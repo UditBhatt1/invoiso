@@ -1675,7 +1675,8 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
         await ref.read(returnRepositoryProvider).createDebitNote(
             debitNote: invoice, replaceDraft: draftNoteId != null);
       } else {
-        await ref.read(invoiceRepositoryProvider).insertInvoice(invoice);
+        await ref.read(invoiceRepositoryProvider).insertInvoice(invoice,
+            payment: _initialPayment(payAmount));
       }
       await _syncAttachments(invoice.id);
 
@@ -1779,7 +1780,7 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
                 : 0.0;
     if (invoiceType == 'Invoice' &&
         _payStatus == PaymentStatus.partial &&
-        (payAmount <= 0 || payAmount > total)) {
+        (!payAmount.isFinite || payAmount <= 0 || payAmount > total)) {
       if (!mounted) return null;
       setState(() => isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1797,41 +1798,30 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
     return payAmount;
   }
 
-  /// Records the Payment section's choice on a just-saved [invoice].
-  /// Separate transactions from the invoice save: if one fails the invoice
-  /// is kept and the user adds the payment from the Invoices list.
+  InitialInvoicePayment? _initialPayment(double amount) => amount > 0
+      ? (amount: amount, date: DateTime.now(), method: _payMethod)
+      : null;
+
+  /// Applies available customer credit after the invoice and its initial
+  /// payment have committed.
   Future<({String? payError, double creditToApply})> _applyPaymentChoice(
       Invoice invoice, double payAmount) async {
     String? payError;
-    if (payAmount > 0) {
+    // "Apply credit to this invoice" ticked — capped at what's still owed.
+    final unpaid = invoice.total - payAmount;
+    final requestedCredit = _applyCustomerCredit && invoiceType == 'Invoice'
+        ? (_customerCreditAvailable < unpaid ? _customerCreditAvailable : unpaid)
+        : 0.0;
+    var applied = 0.0;
+    if (requestedCredit > 0) {
       try {
-        invoice.payments = [
-          await ref.read(paymentRepositoryProvider).addPayment(
-                invoice: invoice,
-                amountPaid: payAmount,
-                datePaid: DateTime.now(),
-                paymentMethod: _payMethod,
-              )
-        ];
+        applied = await ref.read(returnRepositoryProvider).applyCustomerCreditToInvoice(
+            invoice: invoice, amount: requestedCredit);
       } catch (e) {
         payError = e.toString();
       }
     }
-
-    // "Apply credit to this invoice" ticked — capped at what's still owed.
-    final unpaid = invoice.total - payAmount;
-    final creditToApply = _applyCustomerCredit && invoiceType == 'Invoice'
-        ? (_customerCreditAvailable < unpaid ? _customerCreditAvailable : unpaid)
-        : 0.0;
-    if (creditToApply > 0) {
-      try {
-        await ref.read(returnRepositoryProvider).applyCustomerCreditToInvoice(
-            invoice: invoice, amount: creditToApply);
-      } catch (e) {
-        payError ??= e.toString();
-      }
-    }
-    return (payError: payError, creditToApply: creditToApply);
+    return (payError: payError, creditToApply: applied);
   }
 
   /// Finalize a draft after confirming its date and checking stock.
@@ -4414,7 +4404,8 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
       final payAmount = payNow ? _paymentChoiceAmount(updatedInvoice.total) : 0.0;
       if (payAmount == null) return false;
 
-      await ref.read(invoiceRepositoryProvider).updateInvoice(updatedInvoice);
+      await ref.read(invoiceRepositoryProvider).updateInvoice(updatedInvoice,
+          payment: _initialPayment(payAmount));
       await _syncAttachments(updatedInvoice.id);
 
       final (:payError, :creditToApply) = payNow
@@ -4550,8 +4541,10 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
           ),
           _buildSuccessActionButton(
             icon: Icons.print_outlined,
-            label: l10n.createInvoicePrintPdfLabel,
-            tooltip: compact ? null : l10n.createInvoicePrintPdfTooltip,
+            label: Platform.isAndroid ? l10n.actionPrint : l10n.createInvoicePrintPdfLabel,
+            tooltip: compact || Platform.isAndroid
+                ? null
+                : l10n.createInvoicePrintPdfTooltip,
             color: Colors.blue,
             onPressed: () => InvoicePdfServices.generatePDF(context, invoice),
           ),
@@ -5375,17 +5368,18 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
   String _fmtQty(double q) =>
       q == q.roundToDouble() ? q.toInt().toString() : q.toString();
 
-  /// Save-time stock check for Create / Update / Finalize. "Add anyway" only
-  /// ran when a line was added; a draft finalized later, another sale in the
-  /// meantime, or a raised qty on edit can still take stock below zero. Same
-  /// warn-but-allow rule: lists the short products, user saves anyway or not.
+  /// Recheck stock for finalized sales. Invoices require sufficient stock.
   Future<bool> _confirmStockForSave() async {
-    // Only sales take stock (quotations, notes and drafts don't).
     if (invoiceType != 'Invoice' && invoiceType != 'Receipt') return true;
     final l10n = AppLocalizations.of(context)!;
-    final need = <String, double>{};
-    for (final i in invoiceItems) {
-      need[i.product.id] = (need[i.product.id] ?? 0) + i.quantity;
+    final blockShortage = invoiceType == 'Invoice';
+    final need = blockShortage
+        ? InvoiceItem.requiredStockByProduct(invoiceItems)
+        : <String, double>{};
+    if (!blockShortage) {
+      for (final item in invoiceItems) {
+        need[item.product.id] = (need[item.product.id] ?? 0) + item.quantity;
+      }
     }
     // An already-final invoice gets its own saved qty back before re-deducting.
     final saved = _invoice != null && !_invoice!.isDraft
@@ -5396,12 +5390,18 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
       if (e.key.startsWith('custom-')) continue;
       final product =
           await ref.read(productRepositoryProvider).getProductById(e.key);
-      if (product == null || product.unlimitedStock) continue;
-      final available = product.stock +
-          saved
-              .where((i) => i.product.id == e.key)
-              .fold<double>(0, (s, i) => s + i.quantity);
-      if (e.value > available + InvoiceCalculator.moneyEpsilon) {
+      if (product == null || product.unlimitedStock ||
+          (blockShortage && product.type == 'service')) {
+        continue;
+      }
+      final savedItems = saved.where((item) => item.product.id == e.key);
+      final restored = savedItems.fold<double>(0, (sum, item) =>
+          sum + (blockShortage ? item.quantity.round() : item.quantity));
+      final available = product.stock + restored;
+      final isShort = blockShortage
+          ? InvoiceItem.exceedsStock(e.value, available.toInt())
+          : e.value > available + InvoiceCalculator.moneyEpsilon;
+      if (isShort) {
         final unit = product.unit.trim().isEmpty ? '' : ' ${product.unit.trim()}';
         shortLines.add(l10n.createInvoiceStockShortLine(
             product.name,
@@ -5417,14 +5417,14 @@ class _CreateInvoiceScreenV2State extends ConsumerState<CreateInvoiceScreenV2> {
         scrollable: true,
         title: Text(l10n.createInvoiceStockShortTitle),
         content: Text('${l10n.createInvoiceStockShortMessage}\n'
-            '${shortLines.map((l) => '• $l').join('\n')}\n\n'
-            '${l10n.createInvoiceStockShortFooter}'),
+            '${shortLines.map((l) => '• $l').join('\n')}'
+            '${blockShortage ? '' : '\n\n${l10n.createInvoiceStockShortFooter}'}'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(l10n.createInvoiceGoBackButton),
           ),
-          ElevatedButton(
+          if (!blockShortage) ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.orange, foregroundColor: Colors.white),

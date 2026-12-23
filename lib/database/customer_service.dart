@@ -177,15 +177,18 @@ class CustomerService
       parts.add('(${cols.map((c) => "$c LIKE ? ESCAPE '\\'").join(' OR ')})');
       args.addAll(List.filled(cols.length, '%$q%'));
     }
-    switch (tab) {
-      case 'business':
-        parts.add('NOT ${_isBlank('business_name')}');
-      case 'individual':
-        parts.add(_isBlank('business_name'));
-      case 'tax':
-        parts.add('NOT ${_isBlank('gstin')}');
-      case 'no_tax':
-        parts.add(_isBlank('gstin'));
+    // Management lists can combine a selected category with a secondary filter.
+    for (final filter in tab.split('+')) {
+      switch (filter) {
+        case 'business':
+          parts.add('NOT ${_isBlank('business_name')}');
+        case 'individual':
+          parts.add(_isBlank('business_name'));
+        case 'tax':
+          parts.add('NOT ${_isBlank('gstin')}');
+        case 'no_tax':
+          parts.add(_isBlank('gstin'));
+      }
     }
     return (parts.isEmpty ? null : parts.join(' AND '), args);
   }

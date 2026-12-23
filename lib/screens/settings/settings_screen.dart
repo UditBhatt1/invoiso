@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/constants.dart';
@@ -11,6 +13,7 @@ import 'package:invoiso/screens/settings/backup_management_screen.dart';
 import 'package:invoiso/screens/settings/invoice_settings_screen_v2.dart';
 // import 'package:invoiso/screens/settings/pdf_settings_screen.dart';
 import 'package:invoiso/screens/settings/pdf_settings_screen_v2.dart';
+import 'package:invoiso/screens/settings/printer_settings_screen.dart';
 import 'package:invoiso/screens/settings/product_columns_settings_screen.dart';
 import 'package:invoiso/screens/settings/customer_details_settings_screen.dart';
 import 'package:invoiso/screens/settings/column_labels_settings_screen.dart';
@@ -56,6 +59,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static const _idCustomerDetails = 11;
   static const _idLicences = 12;
   static const _idColumnLabels = 13;
+  static const _idPrinter = 14;
 
   int _selectedIndex = 0;
   int? _highlightCustomIndex;
@@ -105,6 +109,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!cfg.isCloud) _idBackup,
       if (!cfg.isCloud) _idUsers,
       _idPdf,
+      if (Platform.isAndroid) _idPrinter,
       _idInvoice,
       _idColumnLabels,
       _idProductColumns,
@@ -232,6 +237,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           },
           onOpenMarketplace: widget.onOpenMarketplace,
         );
+      case _idPrinter:
+        return const PrinterSettingsScreen();
       case _idInvoice:
         return InvoiceSettingsScreenV2(
           onNavigateToCustomization: () {
@@ -299,6 +306,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         icon: const Icon(Icons.settings),
         label: Text(l10n.pdfSettingsTitle),
       ),
+      if (Platform.isAndroid)
+        const NavigationRailDestination(
+          icon: Icon(Icons.print_outlined),
+          label: Text('Printer'),
+        ),
       NavigationRailDestination(
         icon: const Icon(Icons.file_present),
         label: Text(l10n.invoiceSettingsAppBarTitle),

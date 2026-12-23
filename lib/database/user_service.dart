@@ -1,4 +1,9 @@
 import 'package:invoiso/models/user.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+import 'dart:io';
+
+import 'package:invoiso/services/auth/remembered_session.dart';
 import 'package:invoiso/utils/session_manager.dart';
 import 'database_helper.dart';
 import 'package:invoiso/utils/app_logger.dart';
@@ -72,33 +77,40 @@ class UserService {
     await db.insert('users', userToInsert.toMap());
   }
 
-  static Future<void> updateUser(User user) async {
+  static String _revisionKey(String id) => 'auth_session_revision:$id';
+
+  static Future<String> sessionRevision(String id) async {
     final db = await dbHelper.database;
-    // Deliberately excludes 'password' — use updatePassword() to change passwords.
-    await db.update(
-      'users',
-      {'username': user.username, 'user_type': user.userType},
-      where: 'id = ?',
-      whereArgs: [user.id],
-    );
+    final rows = await db.query('settings', columns: ['value'],
+        where: 'key = ?', whereArgs: [_revisionKey(id)]);
+    return rows.firstOrNull?['value'] as String? ?? '';
   }
 
-  /// Updates the password for a user: generates a new salt, re-hashes, and
-  /// sets password_changed = 1.
+  static Future<void> _reviseSession(DatabaseExecutor txn, String id) async {
+    await txn.insert('settings', {'key': _revisionKey(id), 'value': const Uuid().v4()},
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  static Future<void> updateUser(User user) async {
+    final db = await dbHelper.database;
+    await db.transaction((txn) async {
+      await txn.update('users',
+        {'username': user.username, 'user_type': user.userType},
+        where: 'id = ?', whereArgs: [user.id]);
+      await _reviseSession(txn, user.id);
+    });
+  }
+
   static Future<void> updatePassword(String id, String newPassword) async {
     final db = await dbHelper.database;
     final salt = PasswordUtils.generateSalt();
-    final hashedPw = PasswordUtils.hashWithSalt(newPassword, salt);
-    await db.update(
-      'users',
-      {
-        'password': hashedPw,
-        'salt': salt,
-        'password_changed': 1,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    final hash = PasswordUtils.hashWithSalt(newPassword, salt);
+    await db.transaction((txn) async {
+      await txn.update('users',
+        {'password': hash, 'salt': salt, 'password_changed': 1},
+        where: 'id = ?', whereArgs: [id]);
+      await _reviseSession(txn, id);
+    });
   }
 
   /// Marks password_changed = 1 for the given user.
@@ -160,6 +172,7 @@ class UserService {
   }
 
   static Future<void> logoutAndSessionReset() async {
+    if (Platform.isAndroid) await RememberedSession.instance.clear();
     SessionManager.dispose();
   }
 }

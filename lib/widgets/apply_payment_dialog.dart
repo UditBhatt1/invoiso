@@ -1,5 +1,6 @@
 import 'package:invoiso/widgets/responsive_list_layout.dart';
 import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/domain/invoice_calculator.dart';
@@ -66,6 +67,7 @@ class _ApplyPaymentDialogState extends ConsumerState<ApplyPaymentDialog> {
   DateTime _selectedDate = DateTime.now();
   String? _selectedMethod;
   bool _isSaving = false;
+  ({String id, double amount, DateTime date, String? method, String? notes})? _pendingPayment;
   bool _isLoadingPayments = true;
   List<InvoicePayment> _payments = [];
 
@@ -125,15 +127,25 @@ class _ApplyPaymentDialogState extends ConsumerState<ApplyPaymentDialog> {
     final l10n = AppLocalizations.of(context)!;
     setState(() => _isSaving = true);
     try {
+      final notes = _notesController.text.trim();
+      final savedNotes = notes.isEmpty ? null : notes;
+      final existing = _pendingPayment;
+      final operation = existing != null && existing.amount == _enteredAmount &&
+              existing.date == _selectedDate && existing.method == _selectedMethod &&
+              existing.notes == savedNotes
+          ? existing
+          : (id: const Uuid().v4(), amount: _enteredAmount, date: _selectedDate,
+              method: _selectedMethod, notes: savedNotes);
+      _pendingPayment = operation;
       await ref.read(paymentRepositoryProvider).addPayment(
             invoice: widget.invoice,
-            amountPaid: _enteredAmount,
-            datePaid: _selectedDate,
-            paymentMethod: _selectedMethod,
-            notes: _notesController.text.trim().isEmpty
-                ? null
-                : _notesController.text.trim(),
+            amountPaid: operation.amount,
+            datePaid: operation.date,
+            paymentMethod: operation.method,
+            notes: operation.notes,
+            operationId: operation.id,
           );
+      _pendingPayment = null;
       widget.onPaymentRecorded();
       await _loadPayments();
       _notesController.clear();

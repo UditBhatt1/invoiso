@@ -42,6 +42,14 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Local Android release signing credentials and keystores
+key.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+
 *.md
 *.zsync
 *.disabled

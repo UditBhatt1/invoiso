@@ -112,15 +112,38 @@ void main() {
         }
       });
 
-      await tester.scrollUntilVisible(find.text(rowName).hitTestable(), 180,
-          scrollable: find.byType(Scrollable).first);
-      final horizontal = find.byWidgetPredicate((widget) =>
-          widget is SingleChildScrollView &&
-          widget.scrollDirection == Axis.horizontal);
-      expect(horizontal, switch (entry.key) {
-        'Product' || 'Customer' => findsOneWidget,
-        _ => findsNothing,
-      });
+      final category = switch (entry.key) {
+        'Product' => 'All Products',
+        'Customer' => 'Total Customers',
+        _ => null,
+      };
+      if (category != null) {
+        expect(find.text(rowName), findsNothing);
+        await tester.runAsync(() async {
+          await tester.tap(find.text(category));
+          for (var i = 0; i < 40; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+        });
+      }
+      await tester.scrollUntilVisible(
+        find.text(rowName).hitTestable(),
+        180,
+        scrollable: find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  axisDirectionToAxis(widget.axisDirection) == Axis.vertical,
+            )
+            .first,
+      );
+      final horizontal = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.horizontal,
+      );
+      expect(horizontal, findsNothing);
       if (entry.key == 'Purchase Bill') {
         await tester.runAsync(() async {
           await tester.tap(find.text(rowName));
@@ -144,7 +167,9 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump(const Duration(milliseconds: 16));
           if (entry.key != 'Purchase Bill' &&
-              find.text('Edit ${entry.key}').evaluate().isNotEmpty) break;
+              find.text('Edit ${entry.key}').evaluate().isNotEmpty) {
+            break;
+          }
         }
       });
       await tester.pumpAndSettle();

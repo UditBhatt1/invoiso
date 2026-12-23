@@ -9,6 +9,8 @@ import 'invoice_payment.dart';
 import 'refund.dart';
 import 'invoice_attachment.dart';
 
+typedef InitialInvoicePayment = ({double amount, DateTime date, String? method});
+
 class Invoice {
   String id;
   String? invoiceNumber; // per-type sequential display number; null on legacy rows (falls back to id)

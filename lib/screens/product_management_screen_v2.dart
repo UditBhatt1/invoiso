@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:invoiso/utils/fs_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:invoiso/widgets/responsive_list_layout.dart';
+import 'package:invoiso/widgets/mobile_catalog_navigation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:invoiso/common/constants.dart';
@@ -30,7 +31,15 @@ import 'package:invoiso/widgets/product_form.dart';
 
 class ProductManagementScreenV2 extends ConsumerStatefulWidget {
   final User user;
-  const ProductManagementScreenV2({super.key, required this.user});
+  const ProductManagementScreenV2({super.key, required this.user})
+      : _category = null, _onRecordsChanged = null;
+
+  const ProductManagementScreenV2._categoryList({
+    required this.user, required int category, required VoidCallback onRecordsChanged,
+  }) : _category = category, _onRecordsChanged = onRecordsChanged;
+
+  final int? _category;
+  final VoidCallback? _onRecordsChanged;
 
   @override
   ConsumerState<ProductManagementScreenV2> createState() =>
@@ -52,6 +61,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   bool _isAscending = true;
   bool _isLoading = false;
   final FocusNode _searchFocusNode = FocusNode();
+  final _searchController = TextEditingController();
   Timer? _searchDebounce;
   int _loadRequestId = 0;
 
@@ -111,13 +121,44 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     'notes',
   ];
 
+  bool? _overviewLayout;
+  bool get _mobileOverview => _overviewLayout == true;
+  bool get _categoryList => widget._category != null;
+  String? _listError;
+  String _extraFilter = 'all';
+  final _resultsScroll = ScrollController();
+
+  void _scrollToResultsStart() {
+    if (_resultsScroll.hasClients) _resultsScroll.jumpTo(0);
+  }
+
+  void _resolveLayout(bool overview) {
+    if (_overviewLayout == overview) return;
+    _overviewLayout = overview;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _overviewLayout == overview) _loadStatsV2();
+    });
+  }
+
+  Future<void> _openCategory(int category) async {
+    var changed = false;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ProductManagementScreenV2._categoryList(
+        user: widget.user,
+        category: category,
+        onRecordsChanged: () => changed = true,
+      ),
+    ));
+    if (mounted && changed) await _loadStatsV2();
+  }
+
   @override
   void initState() {
     super.initState();
     _loadBusinessType();
     _loadCurrency();
     _loadDateFormat();
-    _loadStatsV2();
+    _activeTabV2 = widget._category ?? 0;
     _loadStatsCardsVisibilityV2();
   }
 
@@ -150,9 +191,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   ProductColumnsConfig _columnsConfig = const ProductColumnsConfig();
   bool _showGstFields = false; // GST unit (UQC) / GST type in the edit dialog
   // Purchase price restricted to admins and this user isn't one.
-  bool _hidePurchasePrice = false;
+  late bool _hidePurchasePrice = !widget.user.isAdmin();
   // Stock editing admin-only: non-admins can't set stock or import CSV.
-  bool _stockLocked = false;
+  late bool _stockLocked = !widget.user.isAdmin();
   bool _showColumnsBanner = false;
 
   // Which optional columns show in the list table. Independent of the
@@ -365,7 +406,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
 
   @override
   void dispose() {
+    _resultsScroll.dispose();
     _searchFocusNode.dispose();
+    _searchController.dispose();
     _searchDebounce?.cancel();
     super.dispose();
   }
@@ -373,29 +416,34 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   // Loads just the visible page — active tab, search, sort and paging all
   // in SQL — plus metadata for those rows only (Issues.md #42).
   Future<void> _loadProducts() async {
+    if (!mounted || _mobileOverview) return;
     final requestId = ++_loadRequestId;
-    if(!mounted) return;
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _listError = null;
+    });
     try {
       final productRepo = ref.read(productRepositoryProvider);
       final tab = _tabKeyV2;
+      final size = _pageSize;
+      final query = _searchQuery;
+      final order = _sortBy;
+      final ascending = _isAscending;
+      var requestedPage = _currentPage;
       Future<List<Product>> page() => productRepo.getProductListPage(
-          offset: _currentPage * _pageSize,
-          limit: _pageSize,
-          query: _searchQuery,
-          tab: tab,
-          orderBy: _sortBy,
-          ascending: _isAscending);
+          offset: requestedPage * size, limit: size, query: query, tab: tab,
+          orderBy: order, ascending: ascending);
       final results = await Future.wait([
         page(),
-        productRepo.getProductListCount(query: _searchQuery, tab: tab),
+        productRepo.getProductListCount(query: query, tab: tab),
       ]);
       var result = results[0] as List<Product>;
       final total = results[1] as int;
       // Current page fell off the end (e.g. last row on the last page deleted).
-      final maxPage = total == 0 ? 0 : (total - 1) ~/ _pageSize;
-      if (_currentPage > maxPage) {
-        _currentPage = maxPage;
+      if (requestId != _loadRequestId || !mounted) return;
+      final maxPage = total == 0 ? 0 : (total - 1) ~/ size;
+      if (requestedPage > maxPage) {
+        requestedPage = maxPage;
         result = await page();
       }
       final metadata = await productRepo
@@ -403,13 +451,19 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
 
       if (requestId != _loadRequestId || !mounted) return;
       setState(() {
+        _currentPage = requestedPage;
         _products = result;
         _totalProducts = total;
         _productMetadataV2 = metadata;
       });
     } catch (e) {
       if (requestId != _loadRequestId || !mounted) return;
-      _showSnackBar(AppLocalizations.of(context)!.productMgmtLoadErrorMessage(e.toString()), isError: true);
+      final message = AppLocalizations.of(context)!.productMgmtLoadErrorMessage(e.toString());
+      if (_categoryList) {
+        setState(() => _listError = message);
+      } else {
+        _showSnackBar(message, isError: true);
+      }
     } finally {
 
       if (requestId == _loadRequestId && mounted) setState(() => _isLoading = false);
@@ -577,7 +631,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           children: [
             const Icon(Icons.warning_amber_rounded, color: Colors.orange),
             const SizedBox(width: 8),
-            Text(l10n.customerMgmtConfirmDeleteTitle),
+            Flexible(child: Text(l10n.customerMgmtConfirmDeleteTitle)),
           ],
         ),
         content: Text(l10n.customerMgmtDeleteConfirmBody(product.name)),
@@ -597,7 +651,8 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
 
     if (result == true) {
       await ref.read(productRepositoryProvider).deleteProduct(product.id);
-      await _loadProducts();
+      widget._onRecordsChanged?.call();
+      await _loadStatsV2();
       _showSnackBar(l10n.productMgmtDeletedMessage);
     }
   }
@@ -635,7 +690,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           children: [
             Icon(Icons.upload_file, color: Theme.of(context).primaryColor),
             const SizedBox(width: 10),
-            Text(l10n.productMgmtImportProductsCsvTitle),
+            Flexible(child: Text(l10n.productMgmtImportProductsCsvTitle)),
           ],
         ),
         content: SizedBox(
@@ -1229,7 +1284,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           if (meta != null) await repo.upsertProductMetadata(meta);
         }
       }
-      await _loadProducts();
+      await _loadStatsV2();
       final imported =
           newProducts.length + overwriteFlags.where((f) => f).length;
       _showSnackBar(l10n.productMgmtImportedMessage(imported));
@@ -1237,6 +1292,8 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
       if(!mounted) return;
       setState(() => _isLoading = false);
       _showSnackBar(l10n.customerMgmtImportErrorMessage(e.toString()), isError: true);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -1270,12 +1327,14 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     setState(() => _isLoading = true);
     try {
       await ref.read(productRepositoryProvider).deleteAllProducts();
-      await _loadProducts();
+      await _loadStatsV2();
       _showSnackBar(l10n.productMgmtAllDeletedMessage);
     } catch (e) {
       if(!mounted) return;
       setState(() => _isLoading = false);
       _showSnackBar(l10n.productMgmtDeleteAllErrorMessage(e.toString()), isError: true);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -1334,13 +1393,16 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
 
   Future<void> _exportToPDF() async {
     final l10n = AppLocalizations.of(context)!;
-    // Ask user: current page or all products
-    final choice = await showDialog<String>(
+    final total = _categoryList
+        ? await ref.read(productRepositoryProvider).getProductListCount()
+        : _allProductsCount;
+    if (!mounted) return;
+    final choice = _mobileOverview ? 'all' : await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.productMgmtExportToPdfTitle),
         content: Text(
-          l10n.productMgmtExportPdfChoiceMessage(_pageSize, _allProductsCount),
+          l10n.productMgmtExportPdfChoiceMessage(_pageSize, total),
         ),
         actions: [
           TextButton(
@@ -1428,7 +1490,23 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   }
 
   @override
-  Widget build(BuildContext context) => _buildV2(context);
+  Widget build(BuildContext context) {
+    if (!_categoryList) return _buildV2(context);
+    _resolveLayout(false);
+    final l10n = AppLocalizations.of(context)!;
+    return CatalogResultsPage(
+      title: _catalogCategories()[widget._category!].label,
+      search: _searchFilterRowV2(),
+      scrollController: _resultsScroll,
+      rowCount: _products.length,
+      rowBuilder: (context, index) => _mobileProductRow(_products[index]),
+      pagination: _paginationV2(_totalProducts == 0 ? 1 : (_totalProducts / _pageSize).ceil()),
+      loading: _isLoading,
+      error: _listError,
+      emptyMessage: l10n.createInvoiceNoProductsFoundMessage,
+      onRetry: _loadProducts,
+    );
+  }
 
   // ============================================================
   // V2 — flat / modern layout. Reuses all v1 state, controllers,
@@ -1442,11 +1520,15 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
 
   Future<void> _loadStatsV2() async {
     if (!mounted) return;
+    if (_categoryList) {
+      await _loadProducts();
+      return;
+    }
     setState(() => _statsLoadingV2 = true);
     try {
       final results = await Future.wait([
         ref.read(productRepositoryProvider).getProductListStats(),
-        _loadProducts(),
+        if (!_mobileOverview) _loadProducts(),
       ]);
       final stats = results[0] as ProductListStats;
       if (!mounted) return;
@@ -1476,8 +1558,11 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   int get _expiredCountV2 => _statsV2.expired;
 
   // _activeTabV2 index → ProductService list tab key.
-  String get _tabKeyV2 =>
-      const ['all', 'product', 'service', 'low', 'out', 'expired'][_activeTabV2];
+  String get _tabKeyV2 {
+    final category = const ['all', 'product', 'service', 'low', 'out', 'expired'][_activeTabV2];
+    return _categoryList && _extraFilter != 'all'
+        ? '$category+$_extraFilter' : category;
+  }
 
   void _selectTabV2(int index) {
     if (!mounted) return;
@@ -1489,6 +1574,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   }
 
   void _onSearchChangedV2(String query) {
+    _scrollToResultsStart();
     if (!mounted) return;
     setState(() {
       _searchQuery = query;
@@ -1502,6 +1588,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   // Combines v1's separate sort-field + sort-direction controls into the
   // single "Sort: Name A-Z" style dropdown shown in the mockup.
   void _onSortSelectionV2(String field, bool ascending) {
+    _scrollToResultsStart();
     if (!mounted) return;
     setState(() {
       _sortBy = field;
@@ -1512,6 +1599,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   }
 
   void _changePageV2(int page) {
+    _scrollToResultsStart();
     if (!mounted) return;
     setState(() => _currentPage = page);
     _loadProducts();
@@ -1524,7 +1612,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     if (product == null || !mounted) return;
     final l10n = AppLocalizations.of(context)!;
     form.reset();
-    await _loadProducts();
     _showSnackBar(l10n.productMgmtAddedMessage);
     await _loadStatsV2();
     if (!mounted) return;
@@ -1534,16 +1621,17 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
   }
 
   Future<void> _editProductV2(Product product) async {
+    _searchFocusNode.unfocus();
     await _showDetailDialogV2(product, startInEdit: true);
   }
 
   Future<void> _viewProductV2(Product product) async {
+    _searchFocusNode.unfocus();
     await _showDetailDialogV2(product, startInEdit: false);
   }
 
   Future<void> _deleteProductV2(Product product) async {
     await _confirmDelete(product);
-    await _loadStatsV2();
   }
 
   Future<void> _openColumnsSettingsV2() async {
@@ -1823,6 +1911,36 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     );
   }
 
+  List<CatalogCategory> _catalogCategories() {
+    final l10n = AppLocalizations.of(context)!;
+    return [
+      (
+        label: l10n.productMgmtAllProductsLabel,
+        count: _allCountV2,
+        icon: Icons.inventory_2_outlined,
+        accent: Theme.of(context).primaryColor,
+      ),
+      (
+        label: l10n.navProducts,
+        count: _productsCountV2,
+        icon: Icons.widgets_outlined,
+        accent: Colors.green,
+      ),
+      (
+        label: l10n.productMgmtServicesTabLabel,
+        count: _servicesCountV2,
+        icon: Icons.design_services_outlined,
+        accent: Colors.orange,
+      ),
+      (
+        label: l10n.productMgmtLowStockTabLabel,
+        count: _lowStockCountV2,
+        icon: Icons.warning_amber_rounded,
+        accent: Colors.red,
+      ),
+    ];
+  }
+
   Widget _statCardsRowV2() {
     final l10n = AppLocalizations.of(context)!;
     final cards = [
@@ -1879,23 +1997,30 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     );
   }
 
-  Widget _headerBarV2() {
+  Widget _headerBarV2({bool mobile = false}) {
     return ResponsiveListToolbar(
       primary: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(AppLocalizations.of(context)!.productMgmtTitle,
+          Text(
+            AppLocalizations.of(context)!.productMgmtTitle,
+            overflow: mobile ? null : TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+          if (!mobile) const SizedBox(height: 2),
+          if (!mobile)
+            Text(
+              AppLocalizations.of(context)!.productMgmtSubtitle,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: Theme.of(context).colorScheme.onSurface)),
-          const SizedBox(height: 2),
-          Text(AppLocalizations.of(context)!.productMgmtSubtitle,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 13,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
         ],
       ),
       actions: Wrap(
@@ -1904,75 +2029,106 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (!_stockLocked)
+          if (!mobile && !_stockLocked)
             OutlinedButton.icon(
-              onPressed: () async {
-                await _showImportDialog();
-                await _loadStatsV2();
-              },
+              onPressed: _showImportDialog,
               icon: const Icon(Icons.upload_file_outlined, size: 16),
               label: Text(AppLocalizations.of(context)!.actionImport),
             ),
-          OutlinedButton.icon(
-            onPressed: _exportToCSV,
-            icon: const Icon(Icons.file_download_outlined, size: 16),
-            label: Text(AppLocalizations.of(context)!.actionExport),
-          ),
-          if (widget.user.isAdmin())
+          if (!mobile)
+            OutlinedButton.icon(
+              onPressed: _exportToCSV,
+              icon: const Icon(Icons.file_download_outlined, size: 16),
+              label: Text(AppLocalizations.of(context)!.actionExport),
+            ),
+          if (mobile || widget.user.isAdmin())
             PopupMenuButton<String>(
-              tooltip:
-                  AppLocalizations.of(context)!.invoiceMgmtMoreActionsTooltip,
+              tooltip: AppLocalizations.of(
+                context,
+              )!.invoiceMgmtMoreActionsTooltip,
               onSelected: (value) async {
+                if (value == 'import') await _showImportDialog();
+                if (value == 'export_csv') await _exportToCSV();
+                if (value == 'refresh') await _loadStatsV2();
                 if (value == 'export_pdf') await _exportToPDF();
-                if (value == 'delete_all') {
-                  await _confirmDeleteAll();
-                  await _loadStatsV2();
-                }
+                if (value == 'delete_all') await _confirmDeleteAll();
               },
               itemBuilder: (ctx) => [
-                PopupMenuItem<String>(
-                  value: 'export_pdf',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                      const SizedBox(width: 8),
-                      Text(AppLocalizations.of(context)!
-                          .customerMgmtExportPdfMenuLabel),
-                    ],
+                if (mobile) ...[
+                  if (!_stockLocked)
+                    PopupMenuItem(
+                      value: 'import',
+                      child: Text(AppLocalizations.of(context)!.actionImport),
+                    ),
+                  PopupMenuItem(
+                    value: 'export_csv',
+                    child: Text(AppLocalizations.of(context)!.actionExport),
                   ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'delete_all',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.delete_sweep,
-                          color: Colors.red, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                          AppLocalizations.of(context)!
-                              .productMgmtDeleteAllTitle,
-                          style: const TextStyle(color: Colors.red)),
-                    ],
+                  PopupMenuItem(
+                    value: 'refresh',
+                    child: Text(AppLocalizations.of(context)!.actionRefresh),
                   ),
-                ),
+                ],
+                if (widget.user.isAdmin()) ...[
+                  PopupMenuItem<String>(
+                    value: 'export_pdf',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(
+                          AppLocalizations.of(
+                            context,
+                          )!.customerMgmtExportPdfMenuLabel,
+                        )),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'delete_all',
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.delete_sweep,
+                          color: Colors.red,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(
+                          AppLocalizations.of(
+                            context,
+                          )!.productMgmtDeleteAllTitle,
+                          style: const TextStyle(color: Colors.red),
+                        )),
+                      ],
+                    ),
+                  ),
+                ],
               ],
-              child: _menuButtonLookV2(Icons.more_horiz,
-                  AppLocalizations.of(context)!.commonMoreLabel),
+              icon: mobile ? const Icon(Icons.more_vert) : null,
+              child: mobile
+                  ? null
+                  : _menuButtonLookV2(
+                      Icons.more_horiz,
+                      AppLocalizations.of(context)!.commonMoreLabel,
+                    ),
             ),
-          IconButton(
-            onPressed: _statsLoadingV2
-                ? null
-                : () async {
-                    await _loadStatsV2();
-                  },
-            icon: _statsLoadingV2
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.refresh),
-            tooltip: AppLocalizations.of(context)!.actionRefresh,
-          ),
+          if (!mobile)
+            IconButton(
+              onPressed: _statsLoadingV2
+                  ? null
+                  : () async {
+                      await _loadStatsV2();
+                    },
+              icon: _statsLoadingV2
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+              tooltip: AppLocalizations.of(context)!.actionRefresh,
+            ),
           FilledButton.icon(
             onPressed: () {
               setState(() {
@@ -1980,12 +2136,14 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               });
             },
             icon: const Icon(Icons.add, size: 18),
-            label:
-                Text(AppLocalizations.of(context)!.productMgmtNewProductButton),
+            label: Text(
+              AppLocalizations.of(context)!.productMgmtNewProductButton,
+            ),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppBorderRadius.xsmall)),
+                borderRadius: BorderRadius.circular(AppBorderRadius.xsmall),
+              ),
             ),
           ),
         ],
@@ -2027,7 +2185,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
           Expanded(
             child: TextField(
               focusNode: _searchFocusNode,
+              controller: _searchController,
               onChanged: _onSearchChangedV2,
+              textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: l10n.productMgmtSearchHint,
                 prefixIcon: const Icon(Icons.search, size: 20),
@@ -2052,17 +2212,22 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
             icon: const Icon(Icons.filter_list),
             onSelected: (value) {
               if (value.startsWith('filter:')) {
+                _scrollToResultsStart();
                 final filter = value.substring('filter:'.length);
                 setState(() {
                   _currentPage = 0;
-                  _activeTabV2 = switch (filter) {
+                  if (_categoryList) {
+                    _extraFilter = filter;
+                  } else {
+                    _activeTabV2 = switch (filter) {
                     'low' => 3,
                     'out' => 4,
                     'expired' => 5,
                     _ => (_activeTabV2 >= 3 && _activeTabV2 <= 5)
                         ? 0
                         : _activeTabV2,
-                  };
+                    };
+                  }
                 });
                 _loadProducts();
               } else if (value.startsWith('sort:')) {
@@ -2070,6 +2235,8 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                 _onSortSelectionV2(parts[1], parts[2] == 'asc');
               } else if (value.startsWith('column:')) {
                 _toggleListColumnV2(value.substring('column:'.length));
+              } else if (value == 'export_pdf') {
+                _exportToPDF();
               } else if (value == 'custom_columns') {
                 _openColumnsSettingsV2();
               } else if (value == 'stats') {
@@ -2085,10 +2252,10 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               PopupMenuItem<String>(
                   value: 'filter:all',
                   child: Text(l10n.productMgmtAllStockLevelsLabel)),
-              PopupMenuItem<String>(
+              if (widget._category != 3) PopupMenuItem<String>(
                   value: 'filter:low',
                   child: Text(l10n.productMgmtLowStockLabel)),
-              PopupMenuItem<String>(
+              if (widget._category != 3) PopupMenuItem<String>(
                   value: 'filter:out',
                   child: Text(l10n.productMgmtOutOfStockLabel)),
               if (_columnsConfig.productMetadata &&
@@ -2134,7 +2301,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                 ),
               ],
               const PopupMenuDivider(),
-              CheckedPopupMenuItem<String>(
+              if (_categoryList && widget.user.isAdmin())
+                PopupMenuItem(value: 'export_pdf', child: Text(l10n.customerMgmtExportPdfMenuLabel)),
+              if (!_categoryList) CheckedPopupMenuItem<String>(
                 value: 'stats',
                 checked: _showStatsCardsV2,
                 child: Text(_showStatsCardsV2
@@ -2352,7 +2521,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
       title: product.name,
       details: [
         '$_currencySymbol${AmountFormat.money(product.price)}',
-        if (_showListCol('stock') && product.type != 'service')
+        if ((widget._category == 3 || _showListCol('stock')) && product.type != 'service')
           product.unlimitedStock
               ? l10n.productMgmtUnlimitedStockLabel
               : l10n.dashboardStockLabel(product.stock),
@@ -2467,10 +2636,13 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                     ? () => _changePageV2(_currentPage - 1)
                     : null,
                 icon: const Icon(Icons.chevron_left),
+                tooltip: AppLocalizations.of(context)!.actionPrevious,
                 iconSize: 20,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                visualDensity: VisualDensity.compact,
+                constraints: _categoryList
+                    ? const BoxConstraints(minWidth: 48, minHeight: 48)
+                    : const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: _categoryList ? VisualDensity.standard : VisualDensity.compact,
               ),
               Container(
                 padding:
@@ -2492,10 +2664,13 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                     ? () => _changePageV2(_currentPage + 1)
                     : null,
                 icon: const Icon(Icons.chevron_right),
+                tooltip: AppLocalizations.of(context)!.actionNext,
                 iconSize: 20,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                visualDensity: VisualDensity.compact,
+                constraints: _categoryList
+                    ? const BoxConstraints(minWidth: 48, minHeight: 48)
+                    : const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: _categoryList ? VisualDensity.standard : VisualDensity.compact,
               ),
             ],
           ),
@@ -2518,133 +2693,151 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
     final itemType = form?.itemType ?? 'product';
     final showTypeToggle = form?.showTypeToggle ?? false;
     final typeToggle = SegmentedButton<String>(
-        segments: [
-          ButtonSegment(
-              value: 'product',
-              label: Text(l10n.labelProduct),
-              icon: const Icon(Icons.inventory_2_outlined, size: 14)),
-          ButtonSegment(
-              value: 'service',
-              label: Text(l10n.labelService),
-              icon: const Icon(Icons.design_services_outlined, size: 14)),
-        ],
-        selected: {itemType},
-        onSelectionChanged: (val) => form?.setItemType(val.first),
-      );
+      segments: [
+        ButtonSegment(
+          value: 'product',
+          label: Text(l10n.labelProduct),
+          icon: const Icon(Icons.inventory_2_outlined, size: 14),
+        ),
+        ButtonSegment(
+          value: 'service',
+          label: Text(l10n.labelService),
+          icon: const Icon(Icons.design_services_outlined, size: 14),
+        ),
+      ],
+      selected: {itemType},
+      onSelectionChanged: (val) => form?.setItemType(val.first),
+    );
     return Container(
       decoration: _flatCardDecorationV2(context),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                          l10n.productMgmtAddNewItemTitle(itemType == 'service'
-                              ? l10n.labelService
-                              : l10n.labelProduct),
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 2),
-                      Text(l10n.productMgmtEnterProductDetailsSubtitle,
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                if (!compact && showTypeToggle) ...[
-                  const SizedBox(width: 8),
-                  typeToggle,
-                ],
-                IconButton(
-                  icon: const Icon(Icons.close, size: 20),
-                  onPressed: () => setState(() => _showAddPanelV2 = false),
-                ),
-              ],
-            ),
-          ),
-          if (compact && showTypeToggle)
+      child: CatalogFormLayout(
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-              child: typeToggle,
+              padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.productMgmtAddNewItemTitle(
+                            itemType == 'service'
+                                ? l10n.labelService
+                                : l10n.labelProduct,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          l10n.productMgmtEnterProductDetailsSubtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!compact && showTypeToggle) ...[
+                    const SizedBox(width: 8),
+                    typeToggle,
+                  ],
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => setState(() => _showAddPanelV2 = false),
+                  ),
+                ],
+              ),
             ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-              child: FocusTraversalGroup(
-                child: ProductForm(
-                  key: _productFormKey,
-                  user: widget.user,
-                  onChanged: () {
-                    if (mounted) setState(() {});
-                  },
-                ),
+            if (compact && showTypeToggle)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                child: typeToggle,
+              ),
+          ],
+        ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+          child: FocusTraversalGroup(
+            child: ProductForm(
+              key: _productFormKey,
+              user: widget.user,
+              onChanged: () {
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        ),
+        footer: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
               ),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Checkbox(
+                    value: _addAnotherAfterSavingV2,
+                    onChanged: (v) =>
+                        setState(() => _addAnotherAfterSavingV2 = v ?? false),
+                  ),
+                  Expanded(child: Text(l10n.customerMgmtAddAnotherLabel)),
+                ],
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Checkbox(
-                      value: _addAnotherAfterSavingV2,
-                      onChanged: (v) => setState(
-                          () => _addAnotherAfterSavingV2 = v ?? false),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        form?.reset();
+                        setState(() => _showAddPanelV2 = false);
+                      },
+                      child: Text(l10n.actionCancel),
                     ),
-                    Expanded(child: Text(l10n.customerMgmtAddAnotherLabel)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          form?.reset();
-                          setState(() => _showAddPanelV2 = false);
-                        },
-                        child: Text(l10n.actionCancel),
-                      ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: _isLoading || (form?.saving ?? false)
+                          ? null
+                          : _addProductV2,
+                      icon: _isLoading || (form?.saving ?? false)
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.save_outlined, size: 18),
+                      label: Text(l10n.productMgmtSaveProductButton),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton.icon(
-                        onPressed: _isLoading || (form?.saving ?? false)
-                            ? null
-                            : _addProductV2,
-                        icon: _isLoading || (form?.saving ?? false)
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.save_outlined, size: 18),
-                        label: Text(l10n.productMgmtSaveProductButton),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -2815,6 +3008,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                     double.parse(taxCtrl.text.trim()) == 0 ? gstCategory : '',
               );
               await ref.read(productRepositoryProvider).updateProduct(updated);
+              widget._onRecordsChanged?.call();
               await ref.read(productRepositoryProvider).upsertProductMetadata(
                     ProductMetadata(
                       productId: updated.id,
@@ -2854,11 +3048,9 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
               constraints: BoxConstraints(maxHeight: dialogMaxHeight),
               child: SizedBox(
                 width: dialogWidth,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
+                child: CatalogFormLayout(
+                  fill: false,
+                  header: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 18, 12, 14),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2888,8 +3080,7 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                       ],
                     ),
                   ),
-                  Flexible(
-                    child: SingleChildScrollView(
+                  body: Padding(
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                       child: Form(
                         key: formKey,
@@ -3169,9 +3360,8 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                           ],
                         ),
                       ),
-                    ),
                   ),
-                  Container(
+                  footer: Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       border: Border(
@@ -3228,7 +3418,6 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
                       ],
                     ),
                   ),
-                ],
               ),
               ),
             ),
@@ -3244,91 +3433,124 @@ class _ProductManagementScreenV2State extends ConsumerState<ProductManagementScr
 
 
   Widget _buildV2(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // The table section (`_tableSectionV2`) no longer relies on
-            // `Expanded` to fill leftover space — it sizes itself naturally
-            // (header row + actual row heights + pagination row), and sits
-            // in a plain SliverToBoxAdapter below the rest of the page's
-            // content, inside this CustomScrollView. Since nothing here
-            // is forced into a box smaller than it needs, there is nothing
-            // to overflow: if the natural content is taller than the
-            // visible viewport, the page simply scrolls further to show it,
-            // and if it fits (e.g. only a couple of products), it fits with
-            // no extra scrolling — no guessed heights involved anywhere.
-            final isNarrow = constraints.maxWidth < 700;
+    return PopScope(
+      canPop: !_showAddPanelV2,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _showAddPanelV2) setState(() => _showAddPanelV2 = false);
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // The table section (`_tableSectionV2`) no longer relies on
+              // `Expanded` to fill leftover space — it sizes itself naturally
+              // (header row + actual row heights + pagination row), and sits
+              // in a plain SliverToBoxAdapter below the rest of the page's
+              // content, inside this CustomScrollView. Since nothing here
+              // is forced into a box smaller than it needs, there is nothing
+              // to overflow: if the natural content is taller than the
+              // visible viewport, the page simply scrolls further to show it,
+              // and if it fits (e.g. only a couple of products), it fits with
+              // no extra scrolling — no guessed heights involved anywhere.
+              final isNarrow = constraints.maxWidth < 700;
 
-            return Stack(
-              children: [
-                CustomScrollView(
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                      sliver: SliverToBoxAdapter(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (widget.user.isAdmin())
-                              _buildColumnsDiscoveryBanner(),
-                            _headerBarV2(),
-                            const SizedBox(height: 12),
-                            if (_showStatsCardsV2) ...[
-                              _statCardsRowV2(),
-                              const SizedBox(height: 12),
-                            ],
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: _flatCardDecorationV2(context),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _searchFilterRowV2(),
-                                  const SizedBox(height: 10),
-                                  _tabsRowV2(),
+              final overview = useMobileCatalog(context, constraints.maxWidth);
+              _resolveLayout(overview);
+
+              return Stack(
+                children: [
+                  if (overview)
+                    ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                      children: [
+                        _headerBarV2(mobile: true),
+                        const SizedBox(height: 8),
+                        if (widget.user.isAdmin() && _showColumnsBanner) ...[
+                          CatalogCustomizationNotice(
+                            title: AppLocalizations.of(
+                              context,
+                            )!.productMgmtColumnsBannerTitle,
+                            onOpen: _openColumnsSettingsV2,
+                            onDismiss: _dismissColumnsBanner,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (_statsLoadingV2 || _isLoading)
+                          const LinearProgressIndicator(),
+                        CatalogSummaryGrid(
+                          categories: _catalogCategories(),
+                          onSelected: _openCategory,
+                        ),
+                      ],
+                    )
+                  else
+                    CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (widget.user.isAdmin())
+                                  _buildColumnsDiscoveryBanner(),
+                                _headerBarV2(),
+                                const SizedBox(height: 12),
+                                if (_showStatsCardsV2) ...[
+                                  _statCardsRowV2(),
+                                  const SizedBox(height: 12),
                                 ],
-                              ),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: _flatCardDecorationV2(context),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _searchFilterRowV2(),
+                                      const SizedBox(height: 10),
+                                      _tabsRowV2(),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                              ],
                             ),
-                            const SizedBox(height: 12),
-                          ],
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          sliver: SliverToBoxAdapter(child: _tableSectionV2()),
+                        ),
+                      ],
+                    ),
+                  // The Add/Edit panel now floats as an overlay on top of the
+                  // page instead of living in a Row next to the main content.
+                  // Previously it was a fixed-width (400px) sibling in a Row,
+                  // which forced the main content's Expanded down to almost
+                  // nothing (and could itself overflow) on narrower windows.
+                  // As an overlay it never steals width from the table.
+                  if (_showAddPanelV2) ...[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _showAddPanelV2 = false),
+                        child: Container(
+                          color: Colors.black.withValues(alpha: 0.3),
                         ),
                       ),
                     ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      sliver: SliverToBoxAdapter(
-                        child: _tableSectionV2(),
-                      ),
+                    Positioned(
+                      top: 16,
+                      right: 16,
+                      bottom: 16,
+                      width: isNarrow ? constraints.maxWidth - 32 : 550,
+                      child: _addPanelV2(compact: constraints.maxWidth < 470),
                     ),
                   ],
-                ),
-                // The Add/Edit panel now floats as an overlay on top of the
-                // page instead of living in a Row next to the main content.
-                // Previously it was a fixed-width (400px) sibling in a Row,
-                // which forced the main content's Expanded down to almost
-                // nothing (and could itself overflow) on narrower windows.
-                // As an overlay it never steals width from the table.
-                if (_showAddPanelV2) ...[
-                  Positioned.fill(
-                    child: GestureDetector(
-                      onTap: () => setState(() => _showAddPanelV2 = false),
-                      child: Container(color: Colors.black.withValues(alpha: 0.3)),
-                    ),
-                  ),
-                  Positioned(
-                    top: 16,
-                    right: 16,
-                    bottom: 16,
-                    width: isNarrow
-                        ? constraints.maxWidth - 32
-                        : 550,
-                    child: _addPanelV2(compact: constraints.maxWidth < 470),
-                  ),
                 ],
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
