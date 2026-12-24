@@ -12,6 +12,13 @@ import 'package:invoiso/screens/onboarding/onboarding_screen.dart';
 import 'package:invoiso/widgets/mobile_catalog_navigation.dart';
 
 class _Settings extends Fake implements SettingsRepository {
+  String? savedTheme;
+
+  @override
+  Future<void> setThemeMode(String value) async {
+    savedTheme = value;
+  }
+
   @override
   Future<String?> getSetting(SettingKey key) async => null;
   @override
@@ -45,7 +52,8 @@ void main() {
     (360.0, 540.0, Brightness.dark),
     (412.0, 360.0, Brightness.light),
   ]) {
-    Future<void> mount(WidgetTester tester, Widget child) async {
+    Future<_Settings> mount(WidgetTester tester, Widget child) async {
+      final settings = _Settings();
       tester.view.physicalSize = Size(width, height);
       tester.view.devicePixelRatio = 1;
       tester.view.padding = const FakeViewPadding(top: 24, bottom: 16);
@@ -53,7 +61,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           companyInfoRepositoryProvider.overrideWithValue(_Company()),
-          settingsRepositoryProvider.overrideWithValue(_Settings()),
+          settingsRepositoryProvider.overrideWithValue(settings),
         ],
         child: MaterialApp(
           theme: ThemeData(
@@ -69,11 +77,12 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      return settings;
     }
 
     testWidgets('setup actions remain reachable at ${width}x$height',
         (tester) async {
-      await mount(
+      final settings = await mount(
           tester,
           OnboardingScreen(
             User(
@@ -82,6 +91,23 @@ void main() {
                 password: '',
                 userType: 'admin'),
           ));
+      final picker = find.byType(SegmentedButton<ThemeMode>);
+      await tester.ensureVisible(picker);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SegmentedButton<ThemeMode>>(picker).direction,
+          Axis.horizontal);
+      final light = find.text('Light');
+      final dark = find.text('Dark');
+      final system = find.text('System');
+      expect(tester.getCenter(light).dx, lessThan(tester.getCenter(dark).dx));
+      expect(tester.getCenter(dark).dx, lessThan(tester.getCenter(system).dx));
+      await tester.tap(dark);
+      await tester.pumpAndSettle();
+      expect(settings.savedTheme, 'dark');
+      expect(tester.widget<SegmentedButton<ThemeMode>>(picker).selected,
+          {ThemeMode.dark});
+      expect(tester.takeException(), isNull);
+
       for (var step = 0; step < 4; step++) {
         final skip = find.text('Skip');
         if (skip.hitTestable().evaluate().isEmpty) {

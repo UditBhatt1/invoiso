@@ -61,36 +61,57 @@ class OnboardingStepCompany extends ConsumerWidget {
           Text(l10n.commonTheme,
               style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
-          LayoutBuilder(
-              builder: (context, constraints) => SegmentedButton<ThemeMode>(
-                    direction: constraints.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(420)
-                        ? Axis.vertical
-                        : Axis.horizontal,
-                    segments: [
-                      ButtonSegment(
-                          value: ThemeMode.light,
-                          icon: const Icon(Icons.light_mode_outlined),
-                          label: Text(l10n.themeLight)),
-                      ButtonSegment(
-                          value: ThemeMode.dark,
-                          icon: const Icon(Icons.dark_mode_outlined),
-                          label: Text(l10n.themeDark)),
-                      ButtonSegment(
-                          value: ThemeMode.system,
-                          icon: const Icon(Icons.brightness_auto_outlined),
-                          label: Text(l10n.themeSystem)),
-                    ],
-                    selected: {ref.watch(themeModeProvider)},
-                    showSelectedIcon: false,
-                    onSelectionChanged: (selection) {
-                      final mode = selection.first;
-                      ref.read(themeModeProvider.notifier).state = mode;
-                      ref
-                          .read(settingsRepositoryProvider)
-                          .setThemeMode(themeModeToKey(mode));
-                    },
-                  )),
+          LayoutBuilder(builder: (context, constraints) {
+            final compact = constraints.maxWidth <
+                MediaQuery.textScalerOf(context).scale(420);
+            return SegmentedButton<ThemeMode>(
+              expandedInsets: compact ? EdgeInsets.zero : null,
+              style: compact
+                  ? SegmentedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 8),
+                      minimumSize: const Size(0, 48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    )
+                  : null,
+              segments: [
+                for (final (mode, icon, label) in [
+                  (ThemeMode.light, Icons.light_mode_outlined, l10n.themeLight),
+                  (ThemeMode.dark, Icons.dark_mode_outlined, l10n.themeDark),
+                  (
+                    ThemeMode.system,
+                    Icons.brightness_auto_outlined,
+                    l10n.themeSystem
+                  ),
+                ])
+                  ButtonSegment(
+                    value: mode,
+                    icon: compact ? null : Icon(icon),
+                    label: compact
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(icon, size: 20),
+                              const SizedBox(height: 4),
+                              Text(label, textAlign: TextAlign.center),
+                            ],
+                          )
+                        : Text(label),
+                  ),
+              ],
+              selected: {ref.watch(themeModeProvider)},
+              showSelectedIcon: false,
+              onSelectionChanged: (selection) {
+                final mode = selection.first;
+                ref.read(themeModeProvider.notifier).state = mode;
+                ref
+                    .read(settingsRepositoryProvider)
+                    .setThemeMode(themeModeToKey(mode));
+              },
+            );
+          }),
           const SizedBox(height: 24),
           Center(
             child: GestureDetector(
