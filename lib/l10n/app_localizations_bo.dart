@@ -4280,6 +4280,10 @@ class AppLocalizationsBo extends AppLocalizations {
   String get companyInfoSetAsDefaultTooltip => 'སྔར་སྒྲིག་བཟོ།';
 
   @override
+  String get companyInfoInvalidUpiId =>
+      'Enter a valid UPI ID, such as name@bank, or clear the field.';
+
+  @override
   String get companyInfoUpiIdLabel => 'UPI ID';
 
   @override

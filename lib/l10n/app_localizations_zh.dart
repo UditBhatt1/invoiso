@@ -4112,6 +4112,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get companyInfoSetAsDefaultTooltip => '设为默认';
 
   @override
+  String get companyInfoInvalidUpiId =>
+      'Enter a valid UPI ID, such as name@bank, or clear the field.';
+
+  @override
   String get companyInfoUpiIdLabel => 'UPI ID';
 
   @override

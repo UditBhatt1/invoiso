@@ -1,3 +1,4 @@
+import 'package:invoiso/services/payment_qr.dart';
 import 'dart:convert';
 import 'package:invoiso/models/invoice_attachment.dart';
 import 'package:invoiso/services/backend_services.dart';
@@ -318,34 +319,10 @@ class PDFService {
     final showIgst = gstSplitOn && invoice.isInterState;
     final effectiveShowCgstSgst = gstSplitOn && !invoice.isInterState;
 
-    String? effectiveUpiId = invoice.upiId;
-    if (effectiveUpiId == null || effectiveUpiId.trim().isEmpty) {
-      final fallback = s.upiEntries.where((e) => e.isDefault).firstOrNull ??
-          s.upiEntries.firstOrNull;
-      effectiveUpiId = fallback?.id;
-    } else {
-      effectiveUpiId = effectiveUpiId.trim();
-    }
-    // Uploaded QR mode: invoice's pick → default → first; no UPI QR.
-    Uint8List? qrImageBytes;
-    String? qrLabel;
-    if (s.paymentQrFromImage) {
-      final qr = s.paymentQrEntries
-              .where((e) => e.id == invoice.paymentQrId)
-              .firstOrNull ??
-          s.paymentQrEntries.where((e) => e.isDefault).firstOrNull ??
-          s.paymentQrEntries.firstOrNull;
-      if (qr != null && qr.imageBase64.isNotEmpty) {
-        qrImageBytes = base64Decode(qr.imageBase64);
-        qrLabel = qr.label.trim().isNotEmpty ? qr.label.trim() : 'Scan to Pay';
-      }
-      effectiveUpiId = null;
-    }
-    final showUpiQr = s.showQrStr == 'true' &&
-        invoice.status != 'declined' &&
-        ((effectiveUpiId != null && effectiveUpiId.isNotEmpty) ||
-            qrImageBytes != null) &&
-        invoice.balanceDue > 0;
+    final paymentQr = resolvePaymentQr(invoice, s);
+    final effectiveUpiId = paymentQr?.upiId;
+    final showUpiQr = paymentQr != null;
+    final qrLabel = paymentQr?.label;
 
     BankAccount? effectiveBank;
     if (s.showBankDetails) {
@@ -374,6 +351,7 @@ class PDFService {
             s,
             bankAccount: effectiveBank,
             upiId: effectiveUpiId,
+            paymentQr: paymentQr,
             showUpiQr: showUpiQr,
             qrLabel: qrLabel,
             previousBalanceDue: effectivePreviousBalance,
@@ -415,7 +393,7 @@ class PDFService {
               signature: s.signatureBytes,
               // Uploaded payment QR only when the built-ins would print it
               // (setting on, balance due, not declined).
-              paymentQr: showUpiQr ? qrImageBytes : null,
+              paymentQr: paymentQr?.uploadedBytes,
               watermark: s.watermarkBytes),
           fallbackPageFormat: s.pageFormat,
         ));
@@ -447,6 +425,7 @@ class PDFService {
     final hsnLabel = s.columnLabels['hsn'] ??
         (isIndiaCountry(s.company?.country) ? 'HSN/SAC' : 'HS Code');
 
+    late final qrImageBytes = paymentQr?.pdfImageBytes;
     switch (s.template) {
       case InvoiceTemplate.classic:
         pdf.addPage(buildClassicTemplate(
@@ -464,6 +443,7 @@ class PDFService {
           pdfTimeFormat: s.pdfTimeFormat,
           upiId: effectiveUpiId,
           qrImageBytes: qrImageBytes,
+          qrAmount: paymentQr?.amount,
           qrLabel: qrLabel,
           showUpiQr: showUpiQr,
           showGst: s.showGst,
@@ -535,6 +515,7 @@ class PDFService {
           pdfTimeFormat: s.pdfTimeFormat,
           upiId: effectiveUpiId,
           qrImageBytes: qrImageBytes,
+          qrAmount: paymentQr?.amount,
           qrLabel: qrLabel,
           showUpiQr: showUpiQr,
           showGst: s.showGst,
@@ -606,6 +587,7 @@ class PDFService {
           pdfTimeFormat: s.pdfTimeFormat,
           upiId: effectiveUpiId,
           qrImageBytes: qrImageBytes,
+          qrAmount: paymentQr?.amount,
           qrLabel: qrLabel,
           showUpiQr: showUpiQr,
           showGst: s.showGst,
@@ -677,6 +659,7 @@ class PDFService {
           pdfTimeFormat: s.pdfTimeFormat,
           upiId: effectiveUpiId,
           qrImageBytes: qrImageBytes,
+          qrAmount: paymentQr?.amount,
           qrLabel: qrLabel,
           showUpiQr: showUpiQr,
           showGst: s.showGst,
@@ -746,6 +729,7 @@ class PDFService {
           pdfTimeFormat: s.pdfTimeFormat,
           upiId: effectiveUpiId,
           qrImageBytes: qrImageBytes,
+          qrAmount: paymentQr?.amount,
           qrLabel: qrLabel,
           showUpiQr: showUpiQr,
           showGst: s.showGst,
@@ -824,6 +808,7 @@ class PDFService {
           showDescription: s.showDescription,
           datePattern: s.datePattern,
           thankYouNote: s.thermalFooter,
+          paymentQr: paymentQr,
           logoBytes: s.showLogo ? s.logoBytes : null,
           logoSize: s.logoSizePx,
           showFooterBranding: s.showFooterBranding,
@@ -866,6 +851,7 @@ class PDFService {
           pdfTimeFormat: s.pdfTimeFormat,
           upiId: effectiveUpiId,
           qrImageBytes: qrImageBytes,
+          qrAmount: paymentQr?.amount,
           qrLabel: qrLabel,
           showUpiQr: showUpiQr,
           showGst: s.showGst,

@@ -4292,6 +4292,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get companyInfoSetAsDefaultTooltip => 'डिफ़ॉल्ट के रूप में सेट करें';
 
   @override
+  String get companyInfoInvalidUpiId =>
+      'Enter a valid UPI ID, such as name@bank, or clear the field.';
+
+  @override
   String get companyInfoUpiIdLabel => 'UPI ID';
 
   @override

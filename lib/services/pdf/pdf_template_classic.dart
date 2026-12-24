@@ -20,6 +20,7 @@ pw.MultiPage buildClassicTemplate(
   bool showUpiQr = false,
   Uint8List? qrImageBytes, // uploaded payment QR (replaces the UPI QR)
   String? qrLabel,
+  double? qrAmount,
   bool showGst = true,
   bool showTaxId = true, // company / customer tax ID (GSTIN, VAT No…)
   bool showHsn = true, // HSN/SAC column
@@ -406,7 +407,7 @@ pw.MultiPage buildClassicTemplate(
                     qrImageBytes: qrImageBytes,
                     qrLabel: qrLabel,
                     companyName: company?.name ?? '',
-                    amount: invoice.balanceDue,
+                    amount: qrAmount ?? invoice.balanceDue,
                     currencyCode: invoice.currencyCode,
                     invoiceId: invoice.id,
                     accentColor: accentColor,
@@ -434,7 +435,7 @@ pw.MultiPage buildClassicTemplate(
                     qrImageBytes: qrImageBytes,
                     qrLabel: qrLabel,
                     companyName: company?.name ?? '',
-                    amount: invoice.balanceDue,
+                    amount: qrAmount ?? invoice.balanceDue,
                     currencyCode: invoice.currencyCode,
                     invoiceId: invoice.id,
                     accentColor: accentColor,

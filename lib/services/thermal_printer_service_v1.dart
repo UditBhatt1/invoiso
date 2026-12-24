@@ -15,6 +15,7 @@ import 'package:invoiso/models/invoice_item.dart';
 import 'package:invoiso/services/pdf/pdf_service.dart';
 import 'package:invoiso/services/pdf/pdf_template_thermal.dart';
 import 'package:invoiso/services/thermal_raster.dart';
+import 'package:invoiso/services/payment_qr.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:invoiso/services/pdf/pdf_settings.dart';
@@ -39,7 +40,8 @@ class ThermalPrinterService {
   );
 
   static Future<void> sendBluetooth(
-    Invoice invoice, AndroidPrinterPreferences preferences,
+    Invoice invoice,
+    AndroidPrinterPreferences preferences,
   ) =>
       bluetooth.print(() async => preferences, (options) async {
         try {
@@ -97,7 +99,6 @@ class ThermalPrinterService {
 
   static Future<void> printInvoice(
       BuildContext context, Invoice invoice) async {
-
     final discovered = await UsbPrinterConnector.discoverPrinters();
     if (!context.mounted) return;
 
@@ -667,9 +668,25 @@ class ThermalPrinterService {
       line(invoice.notes!);
     }
 
+    // The raster command carries binary data. Insert it after filtering the
+    // text generator's control bytes so a matching pixel pattern stays intact.
+    final paymentQr = resolvePaymentQr(invoice, settings);
+    final qrBitmap =
+        paymentQr?.thermalBitmap(printableDots ?? (is58 ? 384 : 576));
+    var qrOffset = -1;
+    if (qrBitmap != null) {
+      line('Scan to Pay', align: PosAlign.center, bold: true);
+      qrOffset = bytes.length;
+      line(paymentQr!.amountText, align: PosAlign.center);
+    }
+
     // ── Footer ──
     if (settings.thermalFooter.isNotEmpty) {
-      hr();
+      if (qrBitmap == null) {
+        hr();
+      } else {
+        line('');
+      }
       line(settings.thermalFooter, align: PosAlign.center, bold: true);
     }
 
@@ -683,7 +700,16 @@ class ThermalPrinterService {
       bytes.addAll(generator.reverseFeed(3));
       bytes.addAll(generator.cut());
     }
-    final textBytes = _stripKanjiCancel(bytes);
+    final textBytes = qrBitmap == null
+        ? _stripKanjiCancel(bytes)
+        : [
+            ..._stripKanjiCancel(bytes.sublist(0, qrOffset)),
+            ...encodeThermalRaster(
+              qrBitmap,
+              rasterCommand ?? RasterCommand.gsV0,
+            ),
+            ..._stripKanjiCancel(bytes.sublist(qrOffset)),
+          ];
     final logo = settings.logoBytes;
     if (!manualTear ||
         rasterCommand == null ||

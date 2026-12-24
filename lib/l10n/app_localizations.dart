@@ -7230,6 +7230,12 @@ abstract class AppLocalizations {
   /// **'Set as Default'**
   String get companyInfoSetAsDefaultTooltip;
 
+  /// No description provided for @companyInfoInvalidUpiId.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid UPI ID, such as name@bank, or clear the field.'**
+  String get companyInfoInvalidUpiId;
+
   /// No description provided for @companyInfoUpiIdLabel.
   ///
   /// In en, this message translates to:

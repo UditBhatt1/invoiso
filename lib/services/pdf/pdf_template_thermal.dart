@@ -1,3 +1,4 @@
+import 'package:invoiso/services/payment_qr.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -40,6 +41,7 @@ pw.Page buildThermalTemplate(
   bool showDescription = false,
   String datePattern = 'dd/MM/yyyy',
   String thankYouNote = DefaultValues.thermalFooter,
+  ResolvedPaymentQr? paymentQr,
   Uint8List? logoBytes,
   double logoSize = 0,
   bool showFooterBranding = false,
@@ -564,8 +566,25 @@ pw.Page buildThermalTemplate(
                 fontSize: smallFs, fontStyle: pw.FontStyle.italic)),
       ],
 
+      if (paymentQr != null) ...[
+        pw.SizedBox(height: 4),
+        centerText('Scan to Pay', bold: true),
+        pw.Center(
+            child: pw.Container(
+          width: contentWidth * 0.72,
+          height: contentWidth * 0.72,
+          color: PdfColors.white,
+          padding: paymentQr.uploadedBytes == null
+              ? null
+              : pw.EdgeInsets.all(contentWidth * 0.06),
+          child: pw.Image(pw.MemoryImage(paymentQr.pdfImageBytes),
+              fit: pw.BoxFit.contain),
+        )),
+        centerText(paymentQr.amountText),
+        if (footer.isNotEmpty) pw.SizedBox(height: 4),
+      ],
       if (footer.isNotEmpty) ...[
-        sp(),
+        if (paymentQr == null) sp(),
         centerText(footer, fontSize: bodyFs, bold: true),
       ],
     ];

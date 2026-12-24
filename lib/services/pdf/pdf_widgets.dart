@@ -4,7 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:invoiso/services/pdf/pdf_attachments_page.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:qr/qr.dart';
+import 'package:invoiso/services/payment_qr.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/common/gst_utils.dart';
 import 'package:invoiso/models/customer.dart';
@@ -270,6 +270,8 @@ pw.Widget buildBankUpiRow({
         buildQrImageSection(
           imageBytes: qrImageBytes,
           title: qrLabel ?? 'Scan to Pay',
+          upiId: upiId,
+          idFontSize: upiIdFontSize,
           amount: amount,
           currencyCode: currencyCode,
           accentColor: accentColor,
@@ -369,6 +371,8 @@ pw.Widget buildQrImageSection({
   double qrSize = 90.0,
   double titleFontSize = 8,
   double amountFontSize = 7,
+  String? upiId,
+  double idFontSize = 7,
   double padding = 8,
 }) {
   return pw.Container(
@@ -391,9 +395,17 @@ pw.Widget buildQrImageSection({
           textAlign: pw.TextAlign.center,
         ),
         pw.SizedBox(height: 4),
-        pw.Image(pw.MemoryImage(imageBytes),
-            width: qrSize, height: qrSize, fit: pw.BoxFit.contain),
+        pw.Container(
+          width: qrSize,
+          height: qrSize,
+          color: PdfColors.white,
+          padding: upiId == null ? pw.EdgeInsets.all(qrSize * 0.08) : null,
+          child: pw.Image(pw.MemoryImage(imageBytes), fit: pw.BoxFit.contain),
+        ),
         pw.SizedBox(height: 4),
+        if (upiId != null)
+          pw.Text(upiId, textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(fontSize: idFontSize, color: PdfColors.grey700)),
         pw.Text(
           '${currencyCode.toUpperCase()} ${AmountFormat.money(amount)}',
           style: pw.TextStyle(
@@ -409,7 +421,7 @@ pw.Widget buildQrImageSection({
 }
 
 /// Renders a bordered box with QR code, UPI ID, and amount.
-/// Uses pw.CustomPaint to draw QR matrix pixel-by-pixel (no Flutter widget dep).
+/// Uses the same quiet-zone bitmap as the invoice renderer.
 pw.Widget buildUpiQrSection({
   required String upiId,
   required String companyName,
@@ -423,81 +435,21 @@ pw.Widget buildUpiQrSection({
   double amountFontSize = 7,
   double padding = 8,
 }) {
-  final encodedName = Uri.encodeComponent(companyName);
-  final encodedNote = Uri.encodeComponent('Invoice $invoiceId');
-  final upiUri = 'upi://pay?pa=$upiId&pn=$encodedName'
-      '&am=${amount.toStringAsFixed(2)}'
-      '&cu=${currencyCode.toUpperCase()}'
-      '&tn=$encodedNote';
-
-  QrCode? qrCode;
+  final payload = upiPaymentUri(
+      upiId: upiId, recipient: companyName, amount: amount,
+      currency: currencyCode, reference: 'Invoice $invoiceId');
+  if (payload == null) return pw.SizedBox();
+  final Uint8List image;
   try {
-    qrCode = QrCode.fromData(
-      data: upiUri,
-      errorCorrectLevel: QrErrorCorrectLevel.M,
-    );
+    image = paymentQrPng(payload);
   } catch (_) {
     return pw.SizedBox();
   }
-
-  final qrImage = QrImage(qrCode);
-  final int moduleCount = qrCode.moduleCount;
-
-  return pw.Container(
-    padding: pw.EdgeInsets.all(padding),
-    decoration: pw.BoxDecoration(
-      border: pw.Border.all(color: accentColor, width: 0.5),
-      borderRadius: pw.BorderRadius.circular(4),
-    ),
-    child: pw.Column(
-      mainAxisSize: pw.MainAxisSize.min,
-      crossAxisAlignment: pw.CrossAxisAlignment.center,
-      children: [
-        pw.Text(
-          'Pay via UPI',
-          style: pw.TextStyle(
-            fontSize: titleFontSize,
-            fontWeight: pw.FontWeight.bold,
-            color: accentColor,
-          ),
-        ),
-        pw.SizedBox(height: 4),
-        pw.CustomPaint(
-          size: PdfPoint(qrSize, qrSize),
-          painter: (canvas, size) {
-            final double moduleSize = qrSize / moduleCount;
-            canvas.setFillColor(PdfColors.black);
-            for (int row = 0; row < moduleCount; row++) {
-              for (int col = 0; col < moduleCount; col++) {
-                if (qrImage.isDark(row, col)) {
-                  final double x = col * moduleSize;
-                  final double y = (moduleCount - row - 1) * moduleSize;
-                  canvas
-                    ..drawRect(x, y, moduleSize, moduleSize)
-                    ..fillPath();
-                }
-              }
-            }
-          },
-        ),
-        pw.SizedBox(height: 4),
-        pw.Text(
-          upiId,
-          style: pw.TextStyle(fontSize: idFontSize, color: PdfColors.grey700),
-          textAlign: pw.TextAlign.center,
-        ),
-        pw.Text(
-          '${currencyCode.toUpperCase()} ${AmountFormat.money(amount)}',
-          style: pw.TextStyle(
-            fontSize: amountFontSize,
-            fontWeight: pw.FontWeight.bold,
-            color: accentColor,
-          ),
-          textAlign: pw.TextAlign.center,
-        ),
-      ],
-    ),
-  );
+  return buildQrImageSection(
+      imageBytes: image, title: 'Pay via UPI', amount: amount,
+      currencyCode: currencyCode, accentColor: accentColor,
+      qrSize: qrSize, titleFontSize: titleFontSize, padding: padding,
+      amountFontSize: amountFontSize, upiId: upiId, idFontSize: idFontSize);
 }
 
 /// Rounds [net] to the nearest whole currency unit for the "Net Amount"

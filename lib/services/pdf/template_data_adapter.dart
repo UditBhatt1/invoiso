@@ -1,3 +1,4 @@
+import 'package:invoiso/services/payment_qr.dart';
 import 'package:invoiso/models/company_info.dart';
 import 'package:invoiso/common/common.dart';
 import 'package:invoiso/common/gst_utils.dart';
@@ -20,6 +21,7 @@ Map<String, dynamic> buildTemplateData(
   BankAccount? bankAccount,
   String? upiId,
   bool showUpiQr = false,
+  ResolvedPaymentQr? paymentQr,
   String? qrLabel,
   double previousBalanceDue = 0,
   bool showCgstSgst = false,
@@ -325,14 +327,15 @@ Map<String, dynamic> buildTemplateData(
     },
     'payment': {
       // Same UPI link as the built-in templates' QR (amount = balance due).
-      'upiPayload': showUpiQr && (upiId ?? '').trim().isNotEmpty
-          ? 'upi://pay?pa=${upiId!.trim()}'
-              '&pn=${Uri.encodeComponent(company?.name ?? '')}'
-              '&am=${invoice.balanceDue.toStringAsFixed(2)}'
-              '&cu=${invoice.currencyCode.toUpperCase()}'
-              '&tn=${Uri.encodeComponent('Invoice ${invoice.id}')}'
-          : '',
-      'upiAmount': invoice.balanceDue,
+      'upiPayload': paymentQr?.upiPayload ??
+          (showUpiQr && upiId != null
+              ? upiPaymentUri(
+                    upiId: upiId, recipient: company?.name ?? '',
+                    amount: invoice.balanceDue, currency: invoice.currencyCode,
+                    reference: '${invoice.type} ${invoice.invoiceNumber ?? invoice.id}',
+                ) ?? ''
+              : ''),
+      'upiAmount': paymentQr?.amount ?? invoice.balanceDue,
       'qrLabel': qrLabel ?? '',
       // QR box title: the uploaded QR's label, else "Pay via UPI"; empty when
       // no QR prints.

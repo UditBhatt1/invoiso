@@ -238,6 +238,13 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
   Future<void> _saveCompanyInfo() async {
     if (_isSaving) return;
     final l10n = AppLocalizations.of(context)!;
+    if (_upiControllers.any((row) =>
+        row.id.text.trim().isNotEmpty && !isValidUpiId(row.id.text))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.companyInfoInvalidUpiId)),
+      );
+      return;
+    }
     setState(() => _isSaving = true);
     try {
       final newInfo = CompanyInfo(
@@ -375,8 +382,8 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
     });
   }
 
-  // Payment QR image: any size accepted, downscaled to max 600 px and
-  // re-encoded as PNG so the settings row stays small.
+  // Preserve the original QR file at normal sizes. Cap large uploads with
+  // nearest-neighbour scaling to keep QR edges sharp.
   Future<void> _addPaymentQr() async {
     final l10n = AppLocalizations.of(context)!;
     final result = await FilePicker.platform.pickFiles(
@@ -386,7 +393,12 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
     if (result == null || result.files.single.path == null) return;
 
     final bytes = await File(result.files.single.path!).readAsBytes();
-    var decoded = img.decodeImage(bytes);
+    img.Image? decoded;
+    try {
+      decoded = img.decodeImage(bytes);
+    } catch (_) {
+      decoded = null;
+    }
     if (decoded == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -394,17 +406,20 @@ class _CompanyInfoScreenState extends ConsumerState<CompanyInfoScreen> {
       );
       return;
     }
-    if (decoded.width > 600 || decoded.height > 600) {
+    const maxSide = 1200;
+    var storedBytes = bytes;
+    if (decoded.width > maxSide || decoded.height > maxSide) {
       decoded = decoded.width >= decoded.height
-          ? img.copyResize(decoded, width: 600)
-          : img.copyResize(decoded, height: 600);
+          ? img.copyResize(decoded, width: maxSide, interpolation: img.Interpolation.nearest)
+          : img.copyResize(decoded, height: maxSide, interpolation: img.Interpolation.nearest);
+      storedBytes = img.encodePng(decoded);
     }
     if (!mounted) return;
     setState(() {
       _qrRows.add((
         id: const Uuid().v4(),
         label: TextEditingController(),
-        imageBase64: base64Encode(img.encodePng(decoded!)),
+        imageBase64: base64Encode(storedBytes),
       ));
       _defaultQrIndex ??= 0; // first QR becomes the default
     });

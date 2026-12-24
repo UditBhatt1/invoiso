@@ -34,3 +34,12 @@ Android RFCOMM compatibility, paper movement, raster firmware support, and succe
 - Turn Bluetooth back on and print one receipt on the Ezo. Verify the footer and check the diagnostic log. If a transfer is interrupted, inspect the paper before choosing Retry or Use System Printing.
 - On a fresh test installation, go through setup with large system text and rotate during a step. Check that the step content and Back, Skip, and Next can be reached. On an existing installation, open the Products and Customers metric cards and confirm they still open filtered results.
 - Export a finalized document as A4 and as a thermal PDF. Check the company details, logo, customer footer, and absence of an Invoiso promotional line.
+
+## Payment QR checks for the Android v1.1 update
+
+1. In **Company Info → Payment Settings**, enable **Show QR Code on Invoices**. Select **Generate from UPI ID**, configure a test payee you control, and save. With a finalized unpaid INR invoice, export an **A4** PDF. Scan the QR in a UPI app and verify the payee and prefilled amount. Close the payment screen without confirming.
+2. Record a partial payment on a test invoice and print or export it again. Verify that the generated QR requests the remaining balance. Check a fully paid or declined invoice for the absence of a payment QR.
+3. Select **Upload QR images**, save a permanent QR, and export an A4 PDF. Scan the image to verify the recipient. Compare the printed outstanding amount with the invoice. The uploaded QR retains whatever amount, if any, its creator encoded.
+4. On the paired **Ezo 58 mm** printer, print one generated QR and one uploaded QR in **ESC/POS text** mode. Check that each QR is centered above the thank-you footer, then scan each. Repeat in **ESC/POS raster image** mode. Verify recipient and amount on screen without completing a payment.
+5. Export a thermal PDF through Android system printing and compare its QR placement with the receipt. If you have access to an 80 mm printer, repeat on that width.
+6. Disable **Show QR Code on Invoices**, print a receipt, and export an A4 PDF. Check that the QR section disappears and the rest of the document prints as expected.

@@ -312,7 +312,7 @@ class _ProductManagementScreenState extends ConsumerState<ProductManagementScree
         price: price,
         stock: _unlimitedStock ? 0 : int.parse(_stockController.text.trim()),
         hsncode: _hsnCodeController.text.trim(),
-        tax_rate: int.parse(_taxRateController.text.trim()),
+        tax_rate: double.parse(_taxRateController.text.trim()),
         type: _newItemType,
         defaultDiscount:
             double.tryParse(_defaultDiscountController.text.trim()) ?? 0.0,
@@ -505,7 +505,7 @@ class _ProductManagementScreenState extends ConsumerState<ProductManagementScree
                   price: dialogPrice,
                   stock: dialogUnlimitedStock ? 0 : int.parse(stockCtrl.text.trim()),
                   hsncode: hsnCodeCtrl.text.trim(),
-                  tax_rate: int.parse(taxRateCtrl.text.trim()),
+                  tax_rate: double.parse(taxRateCtrl.text.trim()),
                   type: dialogItemType,
                   defaultDiscount:
                   double.tryParse(defaultDiscountCtrl.text.trim()) ?? 0.0,

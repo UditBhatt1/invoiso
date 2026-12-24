@@ -282,6 +282,10 @@ extension BusinessTypeExtension on BusinessType {
   }
 }
 
+final _upiIdPattern = RegExp(r'^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9][A-Za-z0-9.-]{1,63}$');
+
+bool isValidUpiId(String id) => _upiIdPattern.hasMatch(id.trim());
+
 /// A single UPI payment account entry.
 class UpiEntry {
   final String label; // friendly name, e.g. "HDFC Bank" (may be empty)

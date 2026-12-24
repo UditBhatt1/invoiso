@@ -4319,6 +4319,10 @@ class AppLocalizationsNe extends AppLocalizations {
   String get companyInfoSetAsDefaultTooltip => 'पूर्वनिर्धारित बनाउनुहोस्';
 
   @override
+  String get companyInfoInvalidUpiId =>
+      'Enter a valid UPI ID, such as name@bank, or clear the field.';
+
+  @override
   String get companyInfoUpiIdLabel => 'UPI ID';
 
   @override

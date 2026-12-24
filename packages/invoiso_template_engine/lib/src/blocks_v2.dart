@@ -356,12 +356,10 @@ extension _BlocksV2 on _BlockLayoutRenderer {
     pw.Widget? code;
     if (source != 'upi' && assets.paymentQr != null) {
       code = pw.Image(pw.MemoryImage(assets.paymentQr!),
-          width: size, height: size, fit: pw.BoxFit.contain);
+          fit: pw.BoxFit.contain);
     } else if (source != 'image' && payload.isNotEmpty) {
-      // drawText off: a QR has no caption text, and the default would pull
-      // in the built-in Courier font (no Unicode, debug warning).
       code = pw.BarcodeWidget(
-          barcode: pw.Barcode.qrCode(), data: payload, width: size, height: size, drawText: false);
+          barcode: pw.Barcode.qrCode(), data: payload, drawText: false);
     }
     if (code == null) return null;
     final title = _resolveLine((block['title'] ?? '').toString());
@@ -376,7 +374,8 @@ extension _BlocksV2 on _BlockLayoutRenderer {
                 style: pw.TextStyle(
                     fontSize: _fs(10), fontWeight: pw.FontWeight.bold, color: textColor)),
           ),
-        code,
+        pw.Container(width: size, height: size, color: PdfColors.white,
+            padding: pw.EdgeInsets.all(size * 0.12), child: code),
         if (caption.isNotEmpty)
           pw.Padding(
             padding: const pw.EdgeInsets.only(top: 3),

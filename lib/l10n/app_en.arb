@@ -2379,6 +2379,7 @@
   "companyInfoBusinessTypeSubtitle": "Controls item type options in the product list and invoices",
   "labelBoth": "Both",
   "companyInfoSetAsDefaultTooltip": "Set as Default",
+  "companyInfoInvalidUpiId": "Enter a valid UPI ID, such as name@bank, or clear the field.",
   "companyInfoUpiIdLabel": "UPI ID",
   "companyInfoAddUpiAccountButton": "Add UPI Account",
   "paymentQrSourceUpi": "Generate from UPI ID",
